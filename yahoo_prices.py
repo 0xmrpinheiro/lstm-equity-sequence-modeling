@@ -8,6 +8,7 @@ process. It prints a CSV, or one JSON object that says what went wrong.
 """
 
 import json
+import os
 import sys
 import warnings
 
@@ -17,8 +18,9 @@ NETWORK = {"ConnectionError", "Timeout", "TimeoutError", "DNSError", "ProxyError
 
 def classify(error):
     """Name the kind of failure, looking through the errors that caused it."""
-    names, text = set(), ""
-    while error is not None:
+    names, text, seen = set(), "", []
+    while error is not None and error not in seen:
+        seen.append(error)
         names |= {cls.__name__ for cls in type(error).__mro__}
         text += str(error)
         error = error.__cause__ or error.__context__
@@ -46,17 +48,22 @@ def fetch(ticker, start, end):
 
 
 def main():
-    output, sys.stdout = sys.stdout, sys.stderr  # Keep library messages out of the CSV.
+    # Keep library messages out of the CSV, even ones that bypass sys.stdout.
+    output = open(os.dup(1), "w", encoding="utf-8", newline="")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
     try:
         frame = fetch(*sys.argv[1:])
         if frame.empty:
             failure = {"kind": "no_data", "detail": ""}
         else:
             output.write(frame.to_csv(lineterminator="\n"))
+            output.close()
             return 0
     except Exception as error:
         failure = {"kind": classify(error), "detail": f"{type(error).__name__}: {error}"[:300]}
     output.write(json.dumps(failure))
+    output.close()
     return 1
 
 

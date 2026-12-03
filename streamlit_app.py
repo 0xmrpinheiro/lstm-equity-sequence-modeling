@@ -123,8 +123,8 @@ def main():
             submitted = st.form_submit_button("Load history")
         if submitted:
             st.session_state.pop("downloaded_history", None)
-            if not TICKER_RE.fullmatch(ticker) or start >= end:
-                st.error(f"Enter {TICKER_EXAMPLES}, and an end date after the start date.")
+            if None in (start, end) or not TICKER_RE.fullmatch(ticker) or start >= end:
+                st.error(f"Enter {TICKER_EXAMPLES}, a start date, and an end date after it.")
                 return
             try:
                 with st.spinner("Fetching adjusted daily prices..."):
