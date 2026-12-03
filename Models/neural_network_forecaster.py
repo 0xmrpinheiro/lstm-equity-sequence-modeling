@@ -232,6 +232,9 @@ def json_bytes(value):
 
 
 def write_new(path, data):
+    # On Windows, mode "x" follows a link to a missing file.
+    if path.is_symlink():
+        raise FileExistsError(path)
     with open(path, "xb") as file:
         file.write(data)
 
