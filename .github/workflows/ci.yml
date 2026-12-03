@@ -35,6 +35,6 @@ jobs:
         with:
           node-version: 22
       - name: Check the browser demo against the Python model
-        run: node --test tests/web_demo.test.mjs
+        run: node --test tests/web_demo.test.mjs tests/web_page.test.mjs
       - name: Exercise offline training and the previous-close baseline
         run: python -m Models.neural_network_forecaster --sample --epochs 1

@@ -32,12 +32,13 @@ from Models.neural_network_forecaster import (
 )
 from Models.export_web_demo import (
     MODEL_JSON,
+    REFERENCE_DAYS,
     REFERENCE_JSON,
     SAMPLE_CSV,
     dump,
     export_model,
     export_sample,
-    replay,
+    reference_replay,
 )
 from sequence_modeling import (
     LOOKBACK,
@@ -871,8 +872,8 @@ class WebDemoTests(TestCase):
     def test_reference_matches_the_bundled_model(self):
         model, frame = load_model(), sample_prices()
         reference = json.loads(REFERENCE_JSON.read_text(encoding="utf-8"))
-        for name, prices in (("sample", frame), ("short", frame.iloc[:130])):
-            expected, actual = reference[name], replay(model, prices)
+        for name, days in REFERENCE_DAYS.items():
+            expected, actual = reference[name], reference_replay(model, frame.iloc[:days])
             self.assertEqual(expected["start"], actual["start"])
             np.testing.assert_allclose(actual["predictions"], expected["predictions"], rtol=1e-6)
             for method in ("lstm", "previous_close"):

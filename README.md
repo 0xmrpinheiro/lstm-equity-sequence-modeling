@@ -148,7 +148,7 @@ or build. Its tests check that it gives the same guesses as the Python model
 and reads CSV files the same way. They need Node 22 or newer:
 
 ```sh
-node --test tests/web_demo.test.mjs
+node --test tests/web_demo.test.mjs tests/web_page.test.mjs
 ```
 
 After changing the bundled model, write the browser's copy again:

@@ -43,7 +43,7 @@
     <div id="results" hidden>
       <section class="card">
         <h2>Closing prices</h2>
-        <svg id="price-chart" viewBox="0 0 960 330" role="img" aria-label="Closing prices"></svg>
+        <svg id="price-chart" viewBox="0 0 960 330" role="slider" tabindex="0" aria-label="Closing prices, one day at a time"></svg>
         <p id="price-readout" class="readout"></p>
       </section>
 
@@ -52,7 +52,7 @@
         <p>Each point is a guess for one day, made only from the days before it.</p>
         <p class="legend" aria-hidden="true"><span class="observed">Observed close</span>
           <span class="previous">Previous close</span> <span class="lstm">LSTM</span></p>
-        <svg id="replay-chart" viewBox="0 0 960 330" role="img" aria-label="Observed close, previous close and LSTM"></svg>
+        <svg id="replay-chart" viewBox="0 0 960 330" role="slider" tabindex="0" aria-label="Observed close, previous close and LSTM, one day at a time"></svg>
         <p id="replay-readout" class="readout"></p>
         <table>
           <caption>Average error over these <span id="replay-days"></span> days. Lower is better.</caption>

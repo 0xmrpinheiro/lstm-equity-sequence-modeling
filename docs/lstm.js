@@ -13,19 +13,23 @@ function decode({ shape, data }) {
   const values = new Float32Array(bytes.length / 4);
   for (let i = 0; i < values.length; i += 1) values[i] = view.getFloat32(i * 4, true);
   if (values.length !== shape.reduce((size, side) => size * side, 1)) {
-    throw new Error('The model file is damaged.');
+    throw new Error('wrong size');
   }
   return { shape, values };
 }
 
 export function readModel(json) {
-  const layers = json.layers.map((layer) => ({
-    type: layer.type,
-    kernel: decode(layer.kernel),
-    recurrent: layer.recurrent && decode(layer.recurrent),
-    bias: decode(layer.bias),
-  }));
-  return { lookback: json.lookback, layers };
+  try {
+    const layers = json.layers.map((layer) => ({
+      type: layer.type,
+      kernel: decode(layer.kernel),
+      recurrent: layer.recurrent && decode(layer.recurrent),
+      bias: decode(layer.bias),
+    }));
+    return { lookback: json.lookback, layers };
+  } catch {
+    throw new Error('The model file is damaged.');
+  }
 }
 
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
@@ -98,8 +102,7 @@ export async function replay(model, close, pause = async () => {}) {
   if (close.length < lookback + 2) {
     throw new DataError(`The demo needs at least ${lookback + 2} closing prices. This data has ${close.length}.`);
   }
-  // 7 / 10 and not 0.7: Python and JavaScript then round the same way.
-  const start = Math.max(lookback + 1, Math.trunc((close.length * 7) / 10), close.length - REPLAY_DAYS);
+  const start = Math.max(lookback + 1, Math.trunc(close.length * 0.7), close.length - REPLAY_DAYS);
   const returns = logReturns(close);
   // Only prices before the replay set its scale.
   const { mean, std } = fitStandardizer(returns, start - 1);
@@ -184,9 +187,10 @@ export function readPrices(text) {
     if (body.length > 0 && body[0].cells[0] === 'Date') body.shift();
   } else {
     const columns = header.flatMap((name, i) => (['ticker', 'symbol'].includes(name.toLowerCase()) ? [i] : []));
-    tickers = body.flatMap(({ cells }) => columns.map((i) => cells[i] ?? ''));
+    tickers = new Set();
+    for (const { cells } of body) for (const i of columns) tickers.add(cells[i]);
   }
-  tickers = [...new Set(tickers.filter(Boolean))];
+  tickers = [...new Set(tickers)].filter(Boolean);
   if (tickers.length > 1) throw new DataError(`The file holds several tickers (${tickers.slice(0, 5).join(', ')}). Use one ticker per file.`);
 
   const missing = ['Date', 'Close'].filter((name) => !header.includes(name));

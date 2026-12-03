@@ -13,8 +13,8 @@ h1 { font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.08; margin: 12px 0; }
 a { color: #144d99; }
 .repo-link { color: #c1eafe; font-weight: 650; text-underline-offset: .2em; }
 .controls { margin: 18px 0; padding: 16px; background: #fff; border-radius: 14px; display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: end; }
-label { font-weight: 650; }
-input { display: block; font: inherit; max-width: 100%; }
+label { font-weight: 650; min-width: 0; max-width: 100%; }
+input { display: block; font: inherit; width: 100%; }
 button { font: inherit; color: #142537; background: #edf2f6; border: 1px solid #9bacbf; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
 button:hover { background: #dce9f6; }
 :focus-visible { outline: 3px solid #b65d14; outline-offset: 3px; }

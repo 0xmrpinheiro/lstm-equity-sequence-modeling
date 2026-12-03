@@ -7,6 +7,8 @@ const MAX_FILE_BYTES = 5_000_000;
 /** Only the newest run may change the page. */
 let run = 0;
 let redraw = () => {};
+/** The day that each chart shows, as a place in its list of dates. */
+let chosen = {};
 
 function svgNode(name, attributes, text) {
   const node = document.createElementNS(SVG, name);
@@ -15,6 +17,7 @@ function svgNode(name, attributes, text) {
   return node;
 }
 
+const error = (value) => (value < 0.01 ? value.toPrecision(4) : value.toFixed(4));
 const format = (value) => value.toLocaleString('en-US', { maximumSignificantDigits: 6 });
 
 /** Round numbers that cover the range. */
@@ -27,8 +30,8 @@ function ticksFor(low, high) {
   return ticks;
 }
 
-/** Draws lines over the same dates. Moving over the chart shows the values of one day. */
-function drawChart(name, dates, series, description) {
+/** Draws lines over the same dates. The pointer or the arrow keys choose the day whose values are shown. */
+function drawChart(name, dates, series) {
   const svg = byId(`${name}-chart`);
   const readout = byId(`${name}-readout`);
   const { left, right, top, bottom } = MARGIN;
@@ -44,14 +47,14 @@ function drawChart(name, dates, series, description) {
   const x = (i) => left + (i / Math.max(1, dates.length - 1)) * (width - left - right);
   const y = (value) => top + ((topValue - value) / (topValue - bottomValue)) * (height - top - bottom);
 
-  const nodes = [svgNode('desc', {}, description)];
+  const nodes = [];
   for (const tick of ticksFor(bottomValue, topValue)) {
     nodes.push(
       svgNode('line', { x1: left, x2: width - right, y1: y(tick), y2: y(tick), class: 'gridline' }),
       svgNode('text', { x: left - 8, y: y(tick) + 4, 'text-anchor': 'end' }, format(tick)),
     );
   }
-  for (const share of width < 600 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]) {
+  for (const share of width < 300 ? [0, 1] : width < 600 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]) {
     const i = Math.round(share * (dates.length - 1));
     const anchor = share === 0 ? 'start' : share === 1 ? 'end' : 'middle';
     nodes.push(svgNode('text', { x: x(i), y: height - 10, 'text-anchor': anchor }, dates[i]));
@@ -64,19 +67,38 @@ function drawChart(name, dates, series, description) {
   nodes.push(marker);
   svg.replaceChildren(...nodes);
 
-  const show = (i) => {
+  const last = dates.length - 1;
+  const show = (wanted) => {
+    const i = Math.min(last, Math.max(0, wanted));
+    chosen[name] = i;
     marker.setAttribute('x1', x(i));
     marker.setAttribute('x2', x(i));
     marker.setAttribute('visibility', 'visible');
     readout.textContent = `${dates[i]}: ${series.map(({ label, values }) => `${label} ${format(values[i])}`).join(' · ')}`;
+    svg.setAttribute('aria-valuenow', i + 1);
+    svg.setAttribute('aria-valuetext', readout.textContent);
   };
-  svg.onpointermove = (event) => {
+  svg.setAttribute('aria-valuemin', 1);
+  svg.setAttribute('aria-valuemax', dates.length);
+  const showPointed = (event) => {
     const box = svg.getBoundingClientRect();
     const at = ((event.clientX - box.left) / box.width) * width;
     const share = (at - left) / (width - left - right);
-    show(Math.min(dates.length - 1, Math.max(0, Math.round(share * (dates.length - 1)))));
+    show(Math.round(share * last));
   };
-  show(dates.length - 1);
+  svg.onpointermove = showPointed;
+  svg.onpointerdown = showPointed;
+  svg.onkeydown = (event) => {
+    const now = chosen[name];
+    const next = {
+      ArrowLeft: now - 1, ArrowDown: now - 1, ArrowRight: now + 1, ArrowUp: now + 1,
+      PageDown: now - 20, PageUp: now + 20, Home: 0, End: last,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    show(next);
+  };
+  show(chosen[name] ?? last);
 }
 
 function fillTable(id, rows) {
@@ -127,25 +149,25 @@ async function show(note, getText) {
     byId('results').hidden = false;
     const dates = prices.dates.slice(result.start);
     redraw = () => {
-      drawChart('price', prices.dates, [{ label: 'Close', values: prices.close, className: 'observed' }],
-        `Closing prices on ${prices.dates.length} days, from ${prices.dates[0]} to ${prices.dates.at(-1)}.`);
+      drawChart('price', prices.dates, [{ label: 'Close', values: prices.close, className: 'observed' }]);
       drawChart('replay', dates, [
         { label: 'Observed', values: result.actual, className: 'observed' },
         { label: 'Previous close', values: result.previous, className: 'previous' },
         { label: 'LSTM', values: result.predictions, className: 'lstm' },
-      ], `Observed close, previous close and LSTM guess on ${dates.length} days.`);
+      ]);
     };
+    chosen = {};
     redraw();
     fillTable('replay-errors', [
-      ['LSTM', result.lstm.mae.toFixed(4), result.lstm.rmse.toFixed(4)],
-      ['Previous close', result.previousClose.mae.toFixed(4), result.previousClose.rmse.toFixed(4)],
+      ['LSTM', error(result.lstm.mae), error(result.lstm.rmse)],
+      ['Previous close', error(result.previousClose.mae), error(result.previousClose.rmse)],
     ]);
     byId('replay-days').textContent = String(dates.length);
     showStatus(note);
-  } catch (error) {
+  } catch (problem) {
     if (mine !== run) return;
-    showStatus(error instanceof DataError ? error.message : `Something went wrong: ${error.message}`, true);
-    if (!(error instanceof DataError)) console.error(error);
+    showStatus(problem instanceof DataError ? problem.message : `Something went wrong: ${problem.message}`, true);
+    if (!(problem instanceof DataError)) console.error(problem);
   }
 }
 
@@ -164,9 +186,9 @@ function showFile() {
     if (file.size > MAX_FILE_BYTES) throw new DataError('The file is larger than 5 MB.');
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-    } catch (error) {
-      if (error instanceof TypeError) throw new DataError('The file is not UTF-8 text. Save it again as a UTF-8 CSV.');
-      throw error;
+    } catch (problem) {
+      if (problem instanceof TypeError) throw new DataError('The file is not UTF-8 text. Save it again as a UTF-8 CSV.');
+      throw problem;
     }
   });
 }
@@ -181,13 +203,15 @@ async function showTest() {
       row('Drift (guess the average change)', baselines.Drift),
       ...runs.map((result) => row(`LSTM, seed ${result.seed}`, result)),
     ]);
-  } catch (error) {
-    byId('test-note').textContent = `The test results could not be loaded: ${error.message}`;
+  } catch (problem) {
+    byId('test-note').textContent = `The test results could not be loaded: ${problem.message}`;
   }
 }
 
 byId('sample').addEventListener('click', showSample);
 byId('file').addEventListener('change', showFile);
+// Without this, choosing the same file again after correcting it would do nothing.
+byId('file').addEventListener('click', () => { byId('file').value = ''; });
 window.addEventListener('resize', () => { if (!byId('results').hidden) redraw(); });
 showTest();
 showSample();

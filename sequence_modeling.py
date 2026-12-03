@@ -250,3 +250,24 @@ def price_errors(actual, forecast):
     """Mean absolute error and root mean squared error, in price units."""
     errors = np.asarray(actual, dtype=float) - np.asarray(forecast, dtype=float)
     return {"mae": float(np.mean(np.abs(errors))), "rmse": float(np.sqrt(np.mean(errors ** 2)))}
+
+
+def replay(model, close):
+    """Guess each of the last days (30% of them, at most 200) from the days before it."""
+    start = max(LOOKBACK + 1, int(len(close) * 0.70), len(close) - 200)
+    targets = np.arange(start, len(close))
+    # Only prices before the replay set its scale.
+    mean, std = fit_standardizer(log_returns(close), start - 1)
+    inputs, _ = return_windows(close, targets, mean, std)
+    actual, previous = close.to_numpy()[targets], close.to_numpy()[targets - 1]
+    predictions = predict_prices(model, inputs, previous, mean, std)
+    return {
+        "start": start,
+        "mean": mean,
+        "std": std,
+        "actual": actual,
+        "previous": previous,
+        "predictions": predictions,
+        "lstm": price_errors(actual, predictions),
+        "previous_close": price_errors(actual, previous),
+    }

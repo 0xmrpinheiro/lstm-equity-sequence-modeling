@@ -12,7 +12,8 @@ function assertClose(actual, expected, tolerance, name) {
   assert.ok(Math.abs(actual - expected) <= tolerance * Math.abs(expected), `${name}: ${actual} is not ${expected}`);
 }
 
-for (const [name, close] of [['sample', sample.close], ['short', sample.close.slice(0, 130)]]) {
+for (const [name, days] of [['sample', 420], ['short', 130], ['rounding', 170]]) {
+  const close = sample.close.slice(0, days);
   test(`the guesses for the ${name} prices match the Python model`, async () => {
     const expected = reference[name];
     const result = await replay(model, close);
@@ -68,6 +69,13 @@ for (const { name, text, rows, error } of JSON.parse(read('fixtures/csv_cases.js
 
 test('a quotation mark that is never closed is refused', () => {
   assert.throws(() => readPrices('Date,Close\n"2024-01-02,10\n'), DataError);
+});
+
+test('a damaged model file is refused', () => {
+  const json = JSON.parse(read('../docs/model.json'));
+  json.layers[0].kernel.data = json.layers[0].kernel.data.slice(4);
+  assert.throws(() => readModel(json), /damaged/);
+  assert.throws(() => readModel({ layers: [{ type: 'LSTM' }] }), /damaged/);
 });
 
 test('the page loads nothing from other sites', () => {

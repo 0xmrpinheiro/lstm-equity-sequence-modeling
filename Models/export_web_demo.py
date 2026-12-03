@@ -15,12 +15,8 @@ from sequence_modeling import (
     LOOKBACK,
     MODEL_PATH,
     ROOT,
-    fit_standardizer,
     load_model,
-    log_returns,
-    predict_prices,
-    price_errors,
-    return_windows,
+    replay,
     sample_prices,
 )
 
@@ -28,6 +24,8 @@ from sequence_modeling import (
 MODEL_JSON = ROOT / "docs" / "model.json"
 SAMPLE_CSV = ROOT / "docs" / "sample.csv"
 REFERENCE_JSON = ROOT / "tests" / "fixtures" / "web_reference.json"
+# 70% of 170 is just below 119 in floating point.
+REFERENCE_DAYS = {"sample": 420, "short": 130, "rounding": 170}
 
 
 def encode(array):
@@ -75,23 +73,10 @@ def export_sample():
     return "\n".join(["Date,Close", *rows]) + "\n"
 
 
-def replay(model, frame):
-    """The same replay as the Streamlit app."""
-    close = frame["Close"]
-    start = max(LOOKBACK + 1, int(len(close) * 0.70), len(close) - 200)
-    targets = np.arange(start, len(close))
-    mean, std = fit_standardizer(log_returns(close), start - 1)
-    inputs, _ = return_windows(close, targets, mean, std)
-    actual, previous = close.to_numpy()[targets], close.to_numpy()[targets - 1]
-    predictions = predict_prices(model, inputs, previous, mean, std)
-    return {
-        "start": start,
-        "mean": mean,
-        "std": std,
-        "predictions": predictions.tolist(),
-        "lstm": price_errors(actual, predictions),
-        "previous_close": price_errors(actual, previous),
-    }
+def reference_replay(model, frame):
+    result = replay(model, frame["Close"])
+    del result["actual"], result["previous"]
+    return {**result, "predictions": result["predictions"].tolist()}
 
 
 def dump(value):
@@ -102,7 +87,7 @@ def main():
     model = load_model()
     REFERENCE_JSON.parent.mkdir(exist_ok=True)
     frame = sample_prices()
-    reference = {"sample": replay(model, frame), "short": replay(model, frame.iloc[:130])}
+    reference = {name: reference_replay(model, frame.iloc[:days]) for name, days in REFERENCE_DAYS.items()}
     for path, text in (
         (MODEL_JSON, dump(export_model(model))),
         (SAMPLE_CSV, export_sample()),

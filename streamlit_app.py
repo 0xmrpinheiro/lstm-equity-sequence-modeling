@@ -3,7 +3,6 @@
 import logging
 from datetime import date, timedelta
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -13,12 +12,8 @@ from sequence_modeling import (
     TICKER_EXAMPLES,
     TICKER_RE,
     download_history,
-    fit_standardizer,
     load_model,
-    log_returns,
-    predict_prices,
-    price_errors,
-    return_windows,
+    replay,
     sample_prices,
 )
 
@@ -77,27 +72,21 @@ def show_replay(frame):
         "bundled model was trained on MSFT, so it may have seen MSFT prices shown here. For a fair test, "
         f"run the benchmark in the repository. [How the model was made]({MODEL_CARD_URL})"
     )
-    start = max(LOOKBACK + 1, int(len(close) * 0.70), len(close) - 200)
-    targets = np.arange(start, len(close))
-    # Only prices before the replay set its scale.
-    mean, std = fit_standardizer(log_returns(close), start - 1)
-    inputs, _ = return_windows(close, targets, mean, std)
-    actual, previous = close.to_numpy()[targets], close.to_numpy()[targets - 1]
     with st.spinner("Running the bundled LSTM..."):
-        model = demo_model()
-        predictions = predict_prices(model, inputs, previous, mean, std)
+        result = replay(demo_model(), close)
+    days = close.index[result["start"]:]
     fig = go.Figure()
-    fig.add_scatter(x=close.index[targets], y=actual, name="Observed close")
-    fig.add_scatter(x=close.index[targets], y=previous, name="Previous close", line_dash="dot")
-    fig.add_scatter(x=close.index[targets], y=predictions, name="LSTM replay")
+    fig.add_scatter(x=days, y=result["actual"], name="Observed close")
+    fig.add_scatter(x=days, y=result["previous"], name="Previous close", line_dash="dot")
+    fig.add_scatter(x=days, y=result["predictions"], name="LSTM replay")
     fig.update_layout(xaxis_title="Date", yaxis_title="Price")
     st.plotly_chart(fig, width="stretch", key="replay")
 
-    scores = {"LSTM replay": price_errors(actual, predictions), "Previous close": price_errors(actual, previous)}
+    scores = {"LSTM replay": result["lstm"], "Previous close": result["previous_close"]}
     table = pd.DataFrame(scores).T.rename(columns={"mae": "MAE", "rmse": "RMSE"})
     st.table(table.style.format("{:.4f}"))
     st.caption(
-        f"Average error over these {len(targets)} days, in price units. Lower is better. "
+        f"Average error over these {len(days)} days, in price units. Lower is better. "
         "Previous close means guessing that the price does not change."
     )
 
