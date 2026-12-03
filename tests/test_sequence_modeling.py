@@ -1,3 +1,6 @@
+import contextlib
+import hashlib
+import io
 import json
 import os
 import subprocess
@@ -12,14 +15,17 @@ import numpy as np
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from Models.neural_network_forecaster import prepare_holdout
+from Models.neural_network_forecaster import benchmark, main, prepare_holdout, verdict
 from sequence_modeling import (
     LOOKBACK,
     TICKER_RE,
     PriceDataError,
     clean_history,
     download_history,
+    predict_prices,
+    price_errors,
     read_price_csv,
+    return_windows,
     sample_prices,
     windows_for_targets,
 )
@@ -29,22 +35,92 @@ from yahoo_prices import classify
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_main(*args):
+    with mock.patch("sys.argv", ["benchmark", *args]), contextlib.redirect_stdout(io.StringIO()):
+        main()
+
+
 class SequenceTests(TestCase):
     def test_window_ends_before_target(self):
         features, labels = windows_for_targets(np.arange(9), [3, 7], lookback=3)
         np.testing.assert_array_equal(features[:, :, 0], [[0, 1, 2], [4, 5, 6]])
         np.testing.assert_array_equal(labels, [3, 7])
 
-    def test_holdout_scaler_ignores_validation_and_test_extremes(self):
-        close = sample_prices()["Close"].copy()
-        cutoff = int(len(close) * 0.70)
-        close.iloc[cutoff:] = 1000
-        scaler, train_end, val_end, train, validation, test_indices, test = prepare_holdout(close)
-        self.assertEqual(scaler.data_max_[0], close.iloc[:cutoff].max())
-        self.assertEqual(train[0].shape, (train_end - LOOKBACK, LOOKBACK, 1))
-        self.assertEqual(len(validation[1]), val_end - train_end)
-        self.assertEqual(test_indices[0], val_end)
-        self.assertEqual(len(test[1]), len(close) - val_end)
+    def test_return_window_uses_only_closes_before_its_target(self):
+        close = np.exp(np.cumsum(np.arange(12, dtype=float)))  # Return k is k + 1.
+        inputs, labels = return_windows(close, [4, 11], mean=0, std=1, lookback=3)
+        np.testing.assert_allclose(inputs[:, :, 0], [[1, 2, 3], [8, 9, 10]], rtol=1e-6)
+        np.testing.assert_allclose(labels, [4, 11], rtol=1e-6)
+        for target in (4, 7, 11):
+            changed = close.copy()
+            changed[target:] *= 7
+            before, _ = return_windows(close, [target], 0, 1, lookback=3)
+            after, _ = return_windows(changed, [target], 0, 1, lookback=3)
+            np.testing.assert_array_equal(before, after)
+
+    def test_later_prices_never_change_the_standardizer_or_the_training_set(self):
+        close = sample_prices()["Close"]
+        original = prepare_holdout(close)
+        rng = np.random.default_rng(0)
+        # First change everything after training, then only the holdout.
+        for cutoff in (original.train_end, original.validation_end):
+            changed = close.copy()
+            changed.iloc[cutoff:] = 1000 * np.exp(rng.normal(0, 0.5, len(close) - cutoff))
+            other = prepare_holdout(changed)
+            self.assertEqual((other.mean, other.std), (original.mean, original.std))
+            for before, after in zip(original.train, other.train, strict=True):
+                np.testing.assert_array_equal(before, after)
+            if cutoff == original.validation_end:
+                for before, after in zip(original.validation, other.validation, strict=True):
+                    np.testing.assert_array_equal(before, after)
+
+        returns = np.diff(np.log(close.to_numpy()[:original.train_end]))
+        self.assertAlmostEqual(original.mean, returns.mean(), places=14)
+        self.assertAlmostEqual(original.std, returns.std(), places=14)
+
+    def test_holdout_prices_never_change_the_trained_model(self):
+        close = sample_prices()["Close"]
+        first = benchmark(close, epochs=1)
+        changed = close.copy()
+        changed.iloc[first.holdout.validation_end:] *= np.linspace(2, 9, len(first.holdout.test_indices))
+        second = benchmark(changed, epochs=1)
+        # Early stopping picks the best epoch by this loss, so it must not see the holdout either.
+        self.assertEqual(first.validation_loss, second.validation_loss)
+        for before, after in zip(first.model.get_weights(), second.model.get_weights(), strict=True):
+            np.testing.assert_array_equal(before, after)
+
+    def test_holdout_shapes(self):
+        close = sample_prices()["Close"]
+        data = prepare_holdout(close)
+        self.assertEqual(data.train[0].shape, (data.train_end - LOOKBACK - 1, LOOKBACK, 1))
+        self.assertEqual(len(data.validation[1]), data.validation_end - data.train_end)
+        self.assertEqual(data.test_indices[0], data.validation_end)
+        self.assertEqual(len(data.test[1]), len(close) - data.validation_end)
+
+    def test_a_trending_holdout_stays_inside_the_training_scale(self):
+        steps = np.random.default_rng(1).normal(0.002, 0.01, 600)
+        close = pd.Series(50 * np.exp(np.cumsum(steps)), index=pd.bdate_range("2020-01-01", periods=600))
+        data = prepare_holdout(close)
+        self.assertLess(abs(data.test[0].mean() - data.train[0].mean()), 0.5)
+        self.assertTrue(0.5 < data.test[0].std() / data.train[0].std() < 2)
+
+    def test_constant_prices_get_a_clear_error(self):
+        with self.assertRaisesRegex(ValueError, "never change"):
+            prepare_holdout(sample_prices()["Close"] * 0 + 5)
+
+    def test_forecast_return_is_applied_to_the_previous_close(self):
+        prices = predict_prices(lambda inputs, training: np.full((len(inputs), 1), 2.0), np.zeros((2, 3, 1)),
+                                [100, 200], mean=0.01, std=0.02)
+        np.testing.assert_allclose(prices, np.array([100, 200]) * np.exp(0.05))
+
+    def test_price_errors(self):
+        scores = price_errors([1, 2, 3, 4, 5], [1, 2, 3, 4, 10])
+        self.assertAlmostEqual(scores["mae"], 1)
+        self.assertAlmostEqual(scores["rmse"], 5 ** 0.5)
 
     def test_clean_history_selects_exact_ticker_and_sorts_dates(self):
         prices = pd.DataFrame(
@@ -54,8 +130,54 @@ class SequenceTests(TestCase):
         self.assertEqual(clean_history(prices, "MSFT")["Close"].tolist(), [10, 11])
         with self.assertRaises(ValueError):
             clean_history(prices, "SPY")
-        self.assertIsNotNone(TICKER_RE.fullmatch("BRK-B"))
-        self.assertIsNone(TICKER_RE.fullmatch("NOT A TICKER"))
+
+    def test_ticker_pattern(self):
+        for ticker in ("MSFT", "BRK-B", "^GSPC", "BTC-USD", "7203.T", "EURUSD=X", "M&M.NS"):
+            self.assertIsNotNone(TICKER_RE.fullmatch(ticker), ticker)
+        for ticker in ("", "AAPL,MSFT", "NOT A TICKER", "--help", "../x", "msft"):
+            self.assertIsNone(TICKER_RE.fullmatch(ticker), ticker)
+
+
+class BenchmarkTests(TestCase):
+    def test_metrics_match_an_independent_calculation(self):
+        close = sample_prices()["Close"]
+        run = benchmark(close, epochs=1)
+        values, start = close.to_numpy(), run.holdout.validation_end
+        moves = np.abs(np.diff(values))[start - 1:]
+        self.assertAlmostEqual(run.metrics["Previous close"]["mae"], moves.mean(), places=9)
+        self.assertEqual(run.epochs_run, 1)
+        self.assertLess(run.metrics["LSTM"]["mae"], 3 * moves.mean())
+
+    def test_verdict_needs_every_seed_to_agree_by_the_margin(self):
+        self.assertEqual(verdict([0.90, 0.95]), "LSTM better")
+        self.assertEqual(verdict([1.03, 1.10]), "previous close better")
+        self.assertEqual(verdict([0.90, 0.99]), "no clear difference")
+        self.assertEqual(verdict([0.99, 1.01]), "no clear difference")
+
+    def test_command_writes_metrics_and_a_csv_that_reloads_exactly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            metrics, prices, model = (Path(folder) / name for name in ("m.json", "p.csv", "model.keras"))
+            run_main("--sample", "--epochs", "1", "--seed", "7", "--metrics-json", str(metrics),
+                     "--save-csv", str(prices), "--output", str(model))
+            result = json.loads(metrics.read_text(encoding="utf-8"))
+            record = json.loads(model.with_suffix(".json").read_text(encoding="utf-8"))
+            self.assertEqual(record["model_sha256"], sha256(model))
+            self.assertEqual(result["data"]["close_csv_sha256"], sha256(prices))
+            pd.testing.assert_series_equal(
+                read_price_csv(prices)["Close"], sample_prices()["Close"], check_freq=False, check_exact=True
+            )
+        self.assertEqual([run["seed"] for run in result["lstm_runs"]], [7])
+        run = result["lstm_runs"][0]
+        self.assertAlmostEqual(run["mae_ratio"], run["mae"] / result["baselines"]["Previous close"]["mae"])
+
+    def test_existing_files_are_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as folder:
+            existing = Path(folder) / "kept.csv"
+            existing.write_text("keep me", encoding="utf-8")
+            for option in ("--save-csv", "--metrics-json"):
+                with self.subTest(option), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                    run_main("--sample", option, str(existing))
+            self.assertEqual(existing.read_text(encoding="utf-8"), "keep me")
 
 
 class DownloadTests(TestCase):
@@ -185,6 +307,25 @@ class AppSmokeTests(TestCase):
         self.assertFalse(app.error, [item.value for item in app.error])
         self.assertEqual(len(app.get("plotly_chart")), 2)
         self.assertTrue(any(item.value == "Historical model replay" for item in app.subheader))
+        self.assertEqual(len(app.table), 1)
+        self.assertEqual(list(app.table[0].value.index), ["LSTM replay", "Previous close"])
+        self.assertEqual(list(app.table[0].value.columns), ["MAE", "RMSE"])
+        self.assertIn("Previous close", app.get("plotly_chart")[1].proto.spec)
+
+    def test_dates_reach_2000_and_stop_at_today(self):
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)
+        app.sidebar.radio[0].set_value("Yahoo Finance").run(timeout=45)
+        for picker in app.date_input:
+            self.assertLessEqual(picker.min, date(2000, 1, 1))
+            self.assertLessEqual(picker.max, date.today())
+
+    def test_shortest_replay(self):
+        for rows, charts in ((101, 1), (102, 2)):
+            frame = sample_prices().iloc[:rows]
+            with self.subTest(rows), mock.patch("sequence_modeling.sample_prices", return_value=frame):
+                app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)
+            self.assertFalse(app.exception or app.error)
+            self.assertEqual(len(app.get("plotly_chart")), charts)
 
     def test_yahoo_errors_are_shown_as_they_are(self):
         app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)

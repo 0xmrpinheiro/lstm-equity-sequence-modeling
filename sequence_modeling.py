@@ -11,7 +11,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.preprocessing import MinMaxScaler
 
 
 LOOKBACK = 100
@@ -20,7 +19,8 @@ MODEL_PATH = ROOT / "Models" / "neural_forecaster.keras"
 DOWNLOADER = ROOT / "yahoo_prices.py"
 DOWNLOAD_SECONDS = 120
 UTC_OFFSET_RE = re.compile(r"(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(?:Z|[+-]\d{2}:?\d{2})$")
-TICKER_RE = re.compile(r"^[A-Z]{1,5}([.-][A-Z]{1,2})?$")
+TICKER_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.&=^-]{0,14}$")
+TICKER_EXAMPLES = "a Yahoo ticker such as MSFT, BRK-B, ^GSPC, BTC-USD, or 7203.T"
 
 
 def load_model(path=MODEL_PATH):
@@ -123,7 +123,7 @@ class PriceDataError(ValueError):
 def download_history(ticker, start, end):
     """Download in a separate process; yahoo_prices.py explains why."""
     if not TICKER_RE.fullmatch(ticker):
-        raise PriceDataError("input", "Enter a ticker such as MSFT, AAPL, or BRK-B.")
+        raise PriceDataError("input", f"Enter {TICKER_EXAMPLES}.")
     if start >= end:
         raise PriceDataError("input", "The end date must be after the start date.")
     command = [sys.executable, str(DOWNLOADER), ticker, str(start), str(end)]
@@ -154,10 +154,24 @@ def download_history(ticker, start, end):
     raise PriceDataError(kind, messages.get(kind, f"The download library failed: {detail}"))
 
 
-def fit_scaler(close, end):
-    """Fit only the supplied prefix; transform later observations separately."""
-    values = np.asarray(close).reshape(-1, 1)
-    return MinMaxScaler().fit(values[:end])
+def log_returns(close):
+    """Return k is the log change from close k to close k + 1."""
+    return np.diff(np.log(np.asarray(close, dtype=float)))
+
+
+def fit_standardizer(returns, end):
+    """Mean and standard deviation of the first `end` returns only."""
+    mean, std = float(np.mean(returns[:end])), float(np.std(returns[:end]))
+    if not np.isfinite(std) or std == 0:
+        raise ValueError("The training prices never change, so there is nothing to model.")
+    return mean, std
+
+
+def return_windows(close, targets, mean, std, lookback=LOOKBACK):
+    """Standardized returns that lead up to each target close, and the return into it."""
+    scaled = (log_returns(close) - mean) / std
+    # The return into close t is return t - 1. Its window ends with the return into close t - 1.
+    return windows_for_targets(scaled, np.asarray(targets, dtype=int) - 1, lookback)
 
 
 def windows_for_targets(values, targets, lookback=LOOKBACK):
@@ -170,7 +184,17 @@ def windows_for_targets(values, targets, lookback=LOOKBACK):
     return values[starts][..., None], values[targets]
 
 
-def predict_prices(model, inputs, scaler):
-    """Run bounded batches without creating a separate tf.data prediction pool."""
+def predict_prices(model, inputs, previous_close, mean, std):
+    """Forecast a return, then apply it to the previous close.
+
+    Runs bounded batches without creating a separate tf.data prediction pool.
+    """
     batches = [np.asarray(model(inputs[i:i + 128], training=False)) for i in range(0, len(inputs), 128)]
-    return scaler.inverse_transform(np.concatenate(batches)).ravel()
+    forecast = np.concatenate(batches).ravel().astype(float) * std + mean
+    return np.asarray(previous_close, dtype=float) * np.exp(forecast)
+
+
+def price_errors(actual, forecast):
+    """Mean absolute error and root mean squared error, in price units."""
+    errors = np.asarray(actual, dtype=float) - np.asarray(forecast, dtype=float)
+    return {"mae": float(np.mean(np.abs(errors))), "rmse": float(np.sqrt(np.mean(errors ** 2)))}

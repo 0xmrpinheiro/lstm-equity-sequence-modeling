@@ -1,6 +1,5 @@
 # Use Python 3.12 (see .python-version).
 streamlit>=1.51,<2
-scikit-learn>=1.6,<2
 tensorflow==2.20.0
 keras>=3.10,<4
 plotly>=5.19,<7
