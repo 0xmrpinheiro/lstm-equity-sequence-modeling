@@ -30,6 +30,15 @@ from Models.neural_network_forecaster import (
     summarize,
     verdict,
 )
+from Models.export_web_demo import (
+    MODEL_JSON,
+    REFERENCE_JSON,
+    SAMPLE_CSV,
+    dump,
+    export_model,
+    export_sample,
+    replay,
+)
 from sequence_modeling import (
     LOOKBACK,
     MODEL_PATH,
@@ -850,3 +859,47 @@ class AppSmokeTests(TestCase):
             app.button[0].click().run(timeout=APP_SECONDS)
         self.assertIn("RuntimeError", app.error[0].value)
         self.assertNotIn("network", app.error[0].value)
+
+
+class WebDemoTests(TestCase):
+    """tests/web_demo.test.mjs checks the browser code against the same files."""
+
+    def test_exported_files_match_the_bundled_model(self):
+        self.assertEqual(MODEL_JSON.read_text(encoding="utf-8"), dump(export_model(load_model())))
+        self.assertEqual(SAMPLE_CSV.read_text(encoding="utf-8"), export_sample())
+
+    def test_reference_matches_the_bundled_model(self):
+        model, frame = load_model(), sample_prices()
+        reference = json.loads(REFERENCE_JSON.read_text(encoding="utf-8"))
+        for name, prices in (("sample", frame), ("short", frame.iloc[:130])):
+            expected, actual = reference[name], replay(model, prices)
+            self.assertEqual(expected["start"], actual["start"])
+            np.testing.assert_allclose(actual["predictions"], expected["predictions"], rtol=1e-6)
+            for method in ("lstm", "previous_close"):
+                for error in ("mae", "rmse"):
+                    self.assertAlmostEqual(actual[method][error], expected[method][error], places=4)
+
+    def test_a_model_that_the_browser_cannot_run_is_refused(self):
+        for layers in (
+            [keras.layers.Dense(1)],
+            [keras.layers.LSTM(2, activation="relu"), keras.layers.Dense(1)],
+            [keras.layers.GRU(2), keras.layers.Dense(1)],
+        ):
+            model = keras.Sequential([keras.Input((LOOKBACK, 1)), *layers])
+            with self.assertRaises(ValueError):
+                export_model(model)
+
+    def test_both_csv_readers_agree(self):
+        cases = json.loads((ROOT / "tests" / "fixtures" / "csv_cases.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as folder:
+            for case in cases:
+                path = Path(folder) / "prices.csv"
+                path.write_bytes(case["text"].encode("utf-8"))
+                with self.subTest(case["name"]):
+                    if "error" in case:
+                        with self.assertRaisesRegex(ValueError, case["error"]):
+                            read_price_csv(path)
+                    else:
+                        close = read_price_csv(path)["Close"]
+                        rows = [[f"{day:%Y-%m-%d}", value] for day, value in close.items()]
+                        self.assertEqual(rows, case["rows"])

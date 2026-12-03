@@ -23,14 +23,16 @@ than 2% better or worse. With fewer than five seeds, the benchmark always says
 [All numbers](docs/results/msft-2000-2024.json) ·
 [How to repeat the test](#repeat-the-test)
 
-**[Online demo](https://lstm-stock-price-predictor.streamlit.app/)** (may need
-waking: if it is asleep, press the button on the page and wait). You can also
-run the demo on your computer. It starts with made-up prices and, once
-installed, needs no internet.
+**[Try it in your browser](https://0xmrpinheiro.github.io/lstm-equity-sequence-modeling/)**
+with made-up prices or your own CSV file. The model runs on your computer and
+your file is not uploaded. To load prices by ticker, run the Python app below.
 
-![The demo: made-up closing prices, then a chart of the observed close, the previous close and the LSTM, with an error table](docs/lstm-demo.png)
+[![The browser demo: made-up closing prices, then a chart of the observed close, the previous close and the LSTM](docs/web-demo.png)](https://0xmrpinheiro.github.io/lstm-equity-sequence-modeling/)
 
 ## Quick start
+
+This runs the Python app on your computer. It starts with made-up prices and,
+once installed, needs no internet.
 
 Use **Python 3.12** on 64-bit Windows or Linux, or on Apple Silicon macOS,
 matching [`.python-version`](.python-version).
@@ -60,6 +62,8 @@ py -3.12 -m venv .venv
 Open `http://localhost:8501`. Choose **Yahoo Finance** in the sidebar to load
 adjusted daily prices for a ticker, such as MSFT, BRK-B, ^GSPC, BTC-USD, or
 7203.T. The end date itself is not included.
+
+![The Python app: made-up closing prices, then a chart of the observed close, the previous close and the LSTM, with an error table](docs/lstm-demo.png)
 
 ## The demo is not the test
 
@@ -137,4 +141,20 @@ python -m unittest discover -s tests -v
 
 The tests need no internet. They check, among other things, that changing
 holdout prices never changes the scaling, the training data or the trained
-model. Licensed under [GPL-3.0](LICENSE).
+model.
+
+The browser demo is plain JavaScript in [`docs`](docs), with nothing to install
+or build. Its tests check that it gives the same guesses as the Python model
+and reads CSV files the same way. They need Node 22 or newer:
+
+```sh
+node --test tests/web_demo.test.mjs
+```
+
+After changing the bundled model, write the browser's copy again:
+
+```sh
+python -m Models.export_web_demo
+```
+
+Licensed under [GPL-3.0](LICENSE).
