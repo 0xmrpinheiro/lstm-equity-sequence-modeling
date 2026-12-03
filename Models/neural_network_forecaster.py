@@ -8,10 +8,10 @@ import pandas as pd
 
 from sequence_modeling import (
     LOOKBACK,
-    clean_history,
     download_history,
     fit_scaler,
     predict_prices,
+    read_price_csv,
     sample_prices,
     windows_for_targets,
 )
@@ -100,7 +100,7 @@ def main():
             history = sample_prices()
             print("Source: synthetic sample (not market performance)")
         elif args.csv:
-            history = clean_history(pd.read_csv(args.csv, index_col="Date"))
+            history = read_price_csv(args.csv)
             print(f"Source: {args.csv}")
         else:
             ticker = args.ticker.strip().upper()

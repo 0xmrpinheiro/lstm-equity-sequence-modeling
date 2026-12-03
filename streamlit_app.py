@@ -1,5 +1,6 @@
 """Offline-first demonstration of LSTM sequence modeling, not a benchmark."""
 
+import logging
 from datetime import date, timedelta
 
 import numpy as np
@@ -16,6 +17,9 @@ from sequence_modeling import (
     sample_prices,
     windows_for_targets,
 )
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 @st.cache_resource(show_spinner=False)
@@ -103,8 +107,12 @@ def main():
             try:
                 with st.spinner("Fetching adjusted daily prices..."):
                     st.session_state["downloaded_history"] = (ticker, fetch_prices(ticker, start, end))
-            except Exception:
-                st.error("Couldn't load prices. Check the ticker, date range, and network or try the offline sample.")
+            except ValueError as error:
+                st.error(f"{error} You can also try the offline sample.")
+                return
+            except Exception as error:
+                LOGGER.exception("Loading %s failed", ticker)
+                st.error(f"Loading prices failed unexpectedly ({type(error).__name__}). See the app log for details.")
                 return
         if "downloaded_history" not in st.session_state:
             st.info("Choose a ticker and select Load history, or try the offline sample.")
