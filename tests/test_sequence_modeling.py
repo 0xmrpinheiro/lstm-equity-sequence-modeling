@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import hashlib
 import io
@@ -7,15 +8,28 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import zipfile
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase, mock
 
+import keras
 import numpy as np
 import pandas as pd
+import streamlit as st
+import tensorflow as tf
 from streamlit.testing.v1 import AppTest
 
-from Models.neural_network_forecaster import benchmark, main, prepare_holdout, verdict
+from Models.neural_network_forecaster import (
+    BenchmarkRun,
+    benchmark,
+    code_commit,
+    main,
+    prepare_holdout,
+    summarize,
+    verdict,
+)
 from sequence_modeling import (
     LOOKBACK,
     MODEL_PATH,
@@ -23,6 +37,7 @@ from sequence_modeling import (
     PriceDataError,
     clean_history,
     download_history,
+    fit_standardizer,
     load_model,
     predict_prices,
     price_errors,
@@ -35,6 +50,8 @@ from yahoo_prices import classify
 
 
 ROOT = Path(__file__).resolve().parents[1]
+BENCHMARK = "Models.neural_network_forecaster"
+APP_SECONDS = 180
 
 
 def sha256(path):
@@ -46,6 +63,15 @@ def run_main(*args):
     with mock.patch("sys.argv", ["benchmark", *args]), contextlib.redirect_stdout(printed):
         main()
     return printed.getvalue()
+
+
+def fake_run(close, epochs, seed, verbose=0, error=2.0):
+    """A finished benchmark run without any training."""
+    data = prepare_holdout(close)
+    metrics = {"LSTM": {"mae": error, "rmse": error + 1}, "Previous close": {"mae": 2.0, "rmse": 4.0},
+               "Drift": {"mae": 5.0, "rmse": 6.0}}
+    model = SimpleNamespace(save=lambda path: Path(path).write_bytes(b"model"))
+    return BenchmarkRun(model, seed, epochs, 0.5, data, {}, metrics)
 
 
 class SequenceTests(TestCase):
@@ -116,10 +142,37 @@ class SequenceTests(TestCase):
         with self.assertRaisesRegex(ValueError, "never change"):
             prepare_holdout(sample_prices()["Close"] * 0 + 5)
 
+    def test_constant_growth_gets_a_clear_error(self):
+        with self.assertRaisesRegex(ValueError, "fixed rate"):
+            prepare_holdout(pd.Series(100 * 1.001 ** np.arange(900)))
+        fit_standardizer(np.random.default_rng(0).normal(0, 1e-5, 100), 100)  # A quiet market still works.
+        for value in (np.inf, np.nan):
+            with self.assertRaises(ValueError), np.errstate(invalid="ignore"):
+                fit_standardizer(np.array([0.01, value, 0.02]), 3)
+        with self.assertRaises(ValueError), np.errstate(over="ignore"):
+            fit_standardizer(np.array([1e200, -1e200]), 2)
+
     def test_forecast_return_is_applied_to_the_previous_close(self):
         prices = predict_prices(lambda inputs, training: np.full((len(inputs), 1), 2.0), np.zeros((2, 3, 1)),
                                 [100, 200], mean=0.01, std=0.02)
         np.testing.assert_allclose(prices, np.array([100, 200]) * np.exp(0.05))
+
+    def test_every_row_of_a_long_input_is_predicted_in_order_without_dropout(self):
+        modes = []
+
+        def model(inputs, training=None):
+            modes.append(training)
+            return inputs[:, -1]
+
+        rows = np.arange(300) / 1000
+        prices = predict_prices(model, np.tile(rows[:, None, None], (1, 5, 1)), np.full(300, 2.0), mean=0, std=1)
+        np.testing.assert_allclose(prices, 2 * np.exp(rows))
+        self.assertEqual(set(modes), {False})
+
+    def test_split_is_70_15_15(self):
+        data = prepare_holdout(sample_prices()["Close"])
+        self.assertEqual((data.train_end, data.validation_end), (294, 357))
+        self.assertEqual([len(part[1]) for part in (data.train, data.validation, data.test)], [193, 63, 63])
 
     def test_price_errors(self):
         scores = price_errors([1, 2, 3, 4, 5], [1, 2, 3, 4, 10])
@@ -135,10 +188,33 @@ class SequenceTests(TestCase):
         with self.assertRaises(ValueError):
             clean_history(prices, "SPY")
 
+    def test_the_last_row_of_a_repeated_date_wins(self):
+        days = pd.bdate_range("2024-01-01", periods=60)
+        for seed in range(20):
+            order = np.random.default_rng(seed).permutation(60)
+            frame = pd.DataFrame({"Close": [1.0] * 60 + [2.0]}, index=[*days[order], days[30]])
+            result = clean_history(frame)["Close"]
+            self.assertEqual((len(result), result.iloc[30], result.sum()), (60, 2, 61), seed)
+
+    def test_unusable_downloaded_prices_are_dropped(self):
+        frame = pd.DataFrame({"Close": [1, 0, -2, np.nan, np.inf, 3]}, index=pd.bdate_range("2024-01-01", periods=6))
+        self.assertEqual(clean_history(frame)["Close"].tolist(), [1, 3])
+        with self.assertRaisesRegex(ValueError, "No valid closing prices"):
+            clean_history(frame.iloc[1:3])
+
+    def test_downloaded_dates_keep_their_local_day(self):
+        index = pd.DatetimeIndex(["2024-01-04", "2024-01-05"], tz="Asia/Tokyo")
+        for dates in (index, index.strftime("%Y-%m-%d %H:%M:%S%z"), index.astype(str)):
+            result = clean_history(pd.DataFrame({"Close": [1, 2]}, index=dates))
+            self.assertEqual([str(day) for day in result.index], ["2024-01-04 00:00:00", "2024-01-05 00:00:00"])
+        mixed = pd.Index(["2024-03-08 00:00:00-0500", "2024-03-11 00:00:00-0400"])
+        result = clean_history(pd.DataFrame({"Close": [1, 2]}, index=mixed))
+        self.assertEqual([str(day) for day in result.index], ["2024-03-08 00:00:00", "2024-03-11 00:00:00"])
+
     def test_ticker_pattern(self):
         for ticker in ("MSFT", "BRK-B", "^GSPC", "BTC-USD", "7203.T", "EURUSD=X", "M&M.NS"):
             self.assertIsNotNone(TICKER_RE.fullmatch(ticker), ticker)
-        for ticker in ("", "AAPL,MSFT", "NOT A TICKER", "--help", "../x", "msft"):
+        for ticker in ("", "AAPL,MSFT", "NOT A TICKER", "--help", "../x", "msft", "A" * 16):
             self.assertIsNone(TICKER_RE.fullmatch(ticker), ticker)
 
 
@@ -149,14 +225,53 @@ class BenchmarkTests(TestCase):
         values, start = close.to_numpy(), run.holdout.validation_end
         moves = np.abs(np.diff(values))[start - 1:]
         self.assertAlmostEqual(run.metrics["Previous close"]["mae"], moves.mean(), places=9)
+        changes = np.diff(np.log(values[:run.holdout.train_end]))
+        np.testing.assert_allclose(run.predictions["Drift"], values[start - 1:-1] * np.exp(changes.mean()))
+        drift_errors = np.abs(values[start:] - run.predictions["Drift"])
+        self.assertAlmostEqual(run.metrics["Drift"]["mae"], drift_errors.mean(), places=9)
         self.assertEqual(run.epochs_run, 1)
         self.assertLess(run.metrics["LSTM"]["mae"], 3 * moves.mean())
 
+    def test_training_uses_the_seed_shuffles_and_stops_on_validation_loss(self):
+        stopping, shuffle = keras.callbacks.EarlyStopping, tf.data.Dataset.shuffle
+        with (
+            mock.patch("keras.utils.set_random_seed", wraps=keras.utils.set_random_seed) as seeded,
+            mock.patch("keras.callbacks.EarlyStopping", side_effect=stopping) as stopped,
+            mock.patch.object(tf.data.Dataset, "shuffle", autospec=True, side_effect=shuffle) as shuffled,
+        ):
+            run = benchmark(sample_prices()["Close"], epochs=1, seed=7)
+        seeded.assert_called_once_with(7)
+        stopped.assert_called_once_with(monitor="val_loss", patience=5, restore_best_weights=True)
+        shuffled.assert_called_once_with(mock.ANY, len(run.holdout.train[1]), seed=7)
+
     def test_verdict_needs_every_seed_to_agree_by_the_margin(self):
-        self.assertEqual(verdict([0.90, 0.95]), "LSTM better")
-        self.assertEqual(verdict([1.03, 1.10]), "previous close better")
-        self.assertEqual(verdict([0.90, 0.99]), "no clear difference")
-        self.assertEqual(verdict([0.99, 1.01]), "no clear difference")
+        self.assertEqual(verdict([0.90, 0.92, 0.93, 0.94, 0.95]), "LSTM better")
+        self.assertEqual(verdict([1.03, 1.04, 1.05, 1.06, 1.10]), "previous close better")
+        self.assertEqual(verdict([0.90, 0.91, 0.92, 0.93, 0.99]), "no clear difference")
+        self.assertEqual(verdict([1.01, 1.04, 1.05, 1.06, 1.10]), "no clear difference")
+        self.assertEqual(verdict([0.99, 0.99, 1.00, 1.01, 1.01]), "no clear difference")
+
+    def test_verdict_needs_five_seeds(self):
+        self.assertEqual(verdict([0.5] * 4), "not enough seeds")
+        with tempfile.TemporaryDirectory() as folder, mock.patch(f"{BENCHMARK}.benchmark", fake_run):
+            for count, expected in ((4, "not enough seeds"), (5, "no clear difference")):
+                path = Path(folder) / f"{count}.json"
+                printed = run_main("--sample", "--seed", *map(str, range(count)), "--metrics-json", str(path))
+                self.assertIn(f"Result: {expected}.", printed)
+                self.assertEqual("at least 5 seeds" in printed, count == 4)
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["summary"]["verdict"], expected)
+
+    def test_summary_reports_every_run_and_the_right_dates(self):
+        close = sample_prices()["Close"]
+        runs = [fake_run(close, 1, seed, error=error) for seed, error in ((1, 2.0), (2, 3.0), (3, 7.0))]
+        result = summarize({}, close, runs, 1, [1, 2, 3], None)
+        self.assertEqual([run["mae_ratio"] for run in result["lstm_runs"]], [1, 1.5, 3.5])
+        self.assertEqual([run["rmse_ratio"] for run in result["lstm_runs"]], [0.75, 1, 2])
+        summary = result["summary"]
+        self.assertEqual([summary[f"mae_ratio_{name}"] for name in ("min", "median", "max")], [1, 1.5, 3.5])
+        days = [f"{close.index[i]:%Y-%m-%d}" for i in (293, 356, 357, 419)]
+        self.assertEqual(list(result["split"].values()), [*days, 63])
+        self.assertEqual(result["settings"]["seeds"], [1, 2, 3])
 
     def test_command_writes_metrics_and_a_csv_that_reloads_exactly(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -184,6 +299,149 @@ class BenchmarkTests(TestCase):
                     run_main("--sample", option, str(existing))
             self.assertEqual(existing.read_text(encoding="utf-8"), "keep me")
 
+    def assert_refused(self, message, *args):
+        """The command must stop with this message and train nothing."""
+        errors = io.StringIO()
+        with mock.patch(f"{BENCHMARK}.benchmark") as training, contextlib.redirect_stderr(errors):
+            with self.subTest(args), self.assertRaises(SystemExit) as caught:
+                run_main(*args)
+            training.assert_not_called()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn(message, errors.getvalue())
+
+    def test_wrong_options_stop_before_training(self):
+        self.assert_refused("--epochs must be at least 1", "--sample", "--epochs", "0")
+        for seeds in (("1", "1"), ("-1",), ("4294967296",)):
+            self.assert_refused("--seed needs different whole numbers", "--sample", "--seed", *seeds)
+        self.assert_refused("give one --seed", "--sample", "--seed", "1", "2", "--output", "never.keras")
+        self.assert_refused("must be a .keras file", "--sample", "--output", "never.h5")
+        for text in ("", "now", "junk", "20240101", "99999-01-01", "2024-02-30"):
+            self.assert_refused("is not a date such as", "--ticker", "MSFT", "--start", text)
+
+    def test_bad_output_paths_stop_before_training(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            model, record, kept = folder / "m.keras", folder / "m.json", folder / "kept"
+            for existing in (model, record):
+                existing.write_bytes(b"keep me")
+                self.assert_refused("must be a new file", "--sample", "--output", str(model))
+                self.assertEqual(existing.read_bytes(), b"keep me")
+                existing.unlink()
+            same = str(folder / "same")
+            self.assert_refused("used twice", "--sample", "--metrics-json", same, "--save-csv", same)
+            for option in ("--metrics-json", "--save-csv"):
+                for path in (model, record, folder / "x" / ".." / "m.json"):
+                    self.assert_refused("used twice", "--sample", "--output", str(model), option, str(path))
+            kept.write_bytes(b"keep me")
+            for option, name in (("--metrics-json", "x.json"), ("--save-csv", "x.csv"), ("--output", "x.keras")):
+                self.assert_refused(option, "--sample", option, str(kept / name))
+            self.assertEqual([path.name for path in folder.iterdir() if path.is_file()], ["kept"])
+
+    def test_a_dangling_symlink_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            link, target = Path(folder) / "link.json", Path(folder) / "target"
+            try:
+                link.symlink_to(target)
+            except OSError:
+                self.skipTest("This system does not allow symlinks.")
+            self.assert_refused("must be a new file", "--sample", "--metrics-json", str(link))
+            self.assertTrue(link.is_symlink() and not target.exists())
+
+    def test_a_file_that_appears_during_training_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for option, name in (("--metrics-json", "s.json"), ("--output", "m.keras")):
+                path = Path(folder) / name
+
+                def train(*args, **kwargs):
+                    path.write_bytes(b"keep me")
+                    return fake_run(*args, **kwargs)
+
+                with self.subTest(option), mock.patch(f"{BENCHMARK}.benchmark", train), mock.patch("sys.stderr"):
+                    with self.assertRaises(SystemExit):
+                        run_main("--sample", option, str(path))
+                self.assertEqual(path.read_bytes(), b"keep me")
+
+    def test_model_is_saved_before_the_scores(self):
+        with tempfile.TemporaryDirectory() as folder:
+            model = Path(folder) / "m.keras"
+            with (
+                mock.patch(f"{BENCHMARK}.benchmark", fake_run), mock.patch("sys.stderr"),
+                mock.patch(f"{BENCHMARK}.save_scores", side_effect=OSError("disk full")),
+                self.assertRaises(SystemExit),
+            ):
+                run_main("--sample", "--output", str(model), "--metrics-json", str(Path(folder) / "s.json"))
+            self.assertEqual(model.read_bytes(), b"model")
+            record = json.loads(model.with_suffix(".json").read_text(encoding="utf-8"))
+            self.assertEqual((record["model_file"], record["model_sha256"]), ("m.keras", sha256(model)))
+
+    def test_a_stopped_run_keeps_the_finished_seeds(self):
+        def train(close, epochs, seed, verbose):
+            if seed == 3:
+                raise KeyboardInterrupt
+            return fake_run(close, epochs, seed)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path, printed = Path(folder) / "s.json", io.StringIO()
+            command = ["x", "--sample", "--seed", "1", "2", "3", "--metrics-json", str(path)]
+            with (
+                mock.patch(f"{BENCHMARK}.benchmark", train), mock.patch("sys.stderr"), mock.patch("sys.argv", command),
+                contextlib.redirect_stdout(printed), self.assertRaises(SystemExit) as caught,
+            ):
+                main()
+            result = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(caught.exception.code, 130)
+        self.assertEqual([run["seed"] for run in result["lstm_runs"]], [1, 2])
+        self.assertIn("LSTM (seed 2)", printed.getvalue())
+
+    def test_scores_are_on_disk_after_each_seed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, finished = Path(folder) / "s.json", []
+
+            def train(close, epochs, seed, verbose):
+                if path.exists():
+                    finished.append([run["seed"] for run in json.loads(path.read_bytes())["lstm_runs"]])
+                return fake_run(close, epochs, seed)
+
+            with mock.patch(f"{BENCHMARK}.benchmark", train):
+                run_main("--sample", "--seed", "1", "2", "3", "--metrics-json", str(path))
+        self.assertEqual(finished, [[1], [1, 2]])
+
+    def test_code_commit_ignores_an_outer_repository_and_marks_changes(self):
+        def git(folder, *args):
+            subprocess.run(["git", "-C", str(folder), "-c", "user.email=a@example.com", "-c", "user.name=a", *args],
+                           check=True, capture_output=True)
+
+        with tempfile.TemporaryDirectory() as folder:
+            outer = Path(folder).resolve()
+            inner = outer / "copy"
+            inner.mkdir()
+            (outer / "file").write_text("1", encoding="utf-8")
+            git(outer, "init")
+            git(outer, "add", "file")
+            git(outer, "commit", "-m", "x")
+            with mock.patch(f"{BENCHMARK}.ROOT", inner):
+                self.assertIsNone(code_commit())
+            with mock.patch(f"{BENCHMARK}.ROOT", outer):
+                self.assertRegex(code_commit(), "^[0-9a-f]{40}$")
+                (outer / "file").write_text("22", encoding="utf-8")
+                self.assertRegex(code_commit(), "^[0-9a-f]{40}-modified$")
+
+    def test_code_commit_is_read_before_training(self):
+        order = []
+
+        def train(*args, **kwargs):
+            order.append("training")
+            return fake_run(*args, **kwargs)
+
+        with mock.patch(f"{BENCHMARK}.benchmark", train):
+            with mock.patch(f"{BENCHMARK}.code_commit", side_effect=lambda: order.append("commit")):
+                run_main("--sample")
+        self.assertEqual(order, ["commit", "training"])
+
+    def test_files_the_readme_creates_are_ignored_by_git(self):
+        lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertTrue({"/prices.csv", "/results.json"} <= set(lines))
+
 
 class PublishedResultTests(TestCase):
     def setUp(self):
@@ -193,7 +451,30 @@ class PublishedResultTests(TestCase):
     def test_bundled_model_matches_its_record(self):
         self.assertEqual(self.record["model_file"], MODEL_PATH.name)
         self.assertEqual(self.record["model_sha256"], sha256(MODEL_PATH))
-        self.assertEqual(load_model().input_shape, (None, LOOKBACK, 1))
+        model = load_model()
+        self.assertEqual(model.input_shape, (None, LOOKBACK, 1))
+        weights = b"".join(part.tobytes() for part in model.get_weights())
+        self.assertEqual(hashlib.sha256(weights).hexdigest(), self.record["weights_sha256"])
+
+    def test_bundled_model_was_saved_by_the_oldest_allowed_keras(self):
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        oldest = next(line for line in requirements if line.startswith("keras>=")).split(">=")[1].split(",")[0]
+        with zipfile.ZipFile(MODEL_PATH) as file:
+            saved_by = json.loads(file.read("metadata.json"))["keras_version"]
+        self.assertTrue(saved_by.startswith(oldest + "."), (saved_by, oldest))
+        self.assertEqual(self.record["resaved"]["keras"], saved_by)
+
+    def test_an_unreadable_model_gets_a_clear_error(self):
+        with mock.patch("keras.models.load_model", side_effect=TypeError("input_axes")):
+            with self.assertRaisesRegex(ValueError, "installed Keras cannot read"):
+                load_model()
+
+    def test_a_model_that_holds_code_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "code.keras"
+            keras.Sequential([keras.Input((3,)), keras.layers.Lambda(lambda x: x * 2)]).save(path)
+            with self.assertRaisesRegex(ValueError, "(?i)lambda"):
+                load_model(path)
 
     def test_readme_numbers_come_from_the_saved_results(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -282,6 +563,9 @@ class DownloadTests(TestCase):
         self.assertEqual(classify(OSError("HTTP Error 429: ")), "rate_limit")
         self.assertEqual(classify(ImpersonateError()), "other")
         self.assertEqual(classify(ConnectionResetError()), "network")
+        first, second = RuntimeError("a"), RuntimeError("b")
+        first.__cause__, second.__cause__ = second, first
+        self.assertEqual(classify(first), "other")
         chained = YFTzMissingError()
         chained.__context__ = TimeoutError()
         self.assertEqual(classify(chained), "network")
@@ -294,6 +578,79 @@ class DownloadTests(TestCase):
             self.assertEqual(caught.exception.kind, kind)
             self.assertEqual("network" in str(caught.exception), kind == "network")
 
+    def download(self, history, ticker="MSFT"):
+        """Run the real download process with a stand-in yfinance.history."""
+        source = """
+            import atexit, json, os, sys
+            from types import SimpleNamespace
+            import pandas as pd
+            config = SimpleNamespace(debug=SimpleNamespace(hide_exceptions=True))
+            PRICES = pd.DataFrame({"Close": [1.5, 2.5]}, index=pd.DatetimeIndex(
+                ["2024-01-02", "2024-01-03"], tz="America/New_York", name="Date"))
+            class Ticker:
+                def __init__(self, ticker):
+                    self.ticker = ticker
+                def history(self, **options):
+                    HISTORY
+            """
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "yfinance.py").write_text(
+                textwrap.dedent(source).replace("HISTORY", history), encoding="utf-8")
+            with mock.patch.dict(os.environ, PYTHONPATH=folder):
+                return download_history(ticker, date(2024, 1, 1), date(2024, 2, 1))
+
+    def test_yfinance_is_asked_for_adjusted_daily_prices_between_the_dates(self):
+        with self.assertRaises(PriceDataError) as caught:
+            self.download("raise RuntimeError(json.dumps([self.ticker, config.debug.hide_exceptions, options]))", "^GSPC")
+        sent = json.loads(str(caught.exception).split("RuntimeError: ")[1])
+        self.assertEqual(sent, ["^GSPC", False, {
+            "start": "2024-01-01", "end": "2024-02-01", "interval": "1d", "auto_adjust": True, "raise_errors": True,
+        }])
+
+    def test_library_messages_never_reach_the_prices(self):
+        for noise in ("print('noise')", "os.write(1, b'raw noise\\n')", "atexit.register(os.write, 1, b'late noise\\n')"):
+            with self.subTest(noise):
+                frame = self.download(f"{noise}; return PRICES")
+                self.assertEqual(frame["Close"].tolist(), [1.5, 2.5])
+
+    def test_an_empty_answer_is_named(self):
+        with self.assertRaises(PriceDataError) as caught:
+            self.download("return PRICES.iloc[:0]")
+        self.assertEqual(caught.exception.kind, "no_data")
+
+    def test_strange_answers_get_a_clear_error(self):
+        for text in ("5", "[]", "{}", "null", '"x"', "", "\x00\xff"):
+            for code in (0, 1):
+                reply = mock.Mock(returncode=code, stderr="", stdout=text)
+                with self.subTest(text, code=code), mock.patch("sequence_modeling.subprocess.run", return_value=reply):
+                    with self.assertRaises(PriceDataError) as caught:
+                        download_history("MSFT", date(2024, 1, 1), date(2024, 2, 1))
+                    self.assertEqual(caught.exception.kind, "other")
+
+    def test_the_download_process_gets_the_right_request_and_a_time_limit(self):
+        prices = np.random.default_rng(0).uniform(1, 1000, 200)
+        days = pd.bdate_range("2023-01-02", periods=200, name="Date")
+        reply = mock.Mock(returncode=0, stderr="", stdout=pd.DataFrame({"Close": prices}, index=days).to_csv())
+        with mock.patch("sequence_modeling.subprocess.run", return_value=reply) as run:
+            frame = download_history("MSFT", date(2024, 1, 1), date(2024, 2, 1))
+        np.testing.assert_array_equal(frame["Close"], prices)
+        command, options = run.call_args.args[0], run.call_args.kwargs
+        self.assertEqual(command, [sys.executable, str(ROOT / "yahoo_prices.py"), "MSFT", "2024-01-01", "2024-02-01"])
+        self.assertEqual(options["timeout"], 120)
+        with mock.patch("sequence_modeling.subprocess.run", side_effect=subprocess.TimeoutExpired("x", 120)):
+            with self.assertRaises(PriceDataError) as caught:
+                download_history("MSFT", date(2024, 1, 1), date(2024, 2, 1))
+        self.assertEqual(caught.exception.kind, "timeout")
+
+    def test_wrong_requests_never_start_a_download(self):
+        first, second = date(2024, 1, 1), date(2024, 2, 1)
+        with mock.patch("sequence_modeling.subprocess.run") as run:
+            for request in (("NOT A TICKER", first, second), ("MSFT", first, first), ("MSFT", second, first)):
+                with self.assertRaises(PriceDataError) as caught:
+                    download_history(*request)
+                self.assertEqual(caught.exception.kind, "input")
+        run.assert_not_called()
+
     def test_a_crashed_download_process_reports_its_last_line(self):
         reply = mock.Mock(returncode=1, stdout="", stderr="Traceback\nModuleNotFoundError: No module named 'x'\n")
         with mock.patch("sequence_modeling.subprocess.run", return_value=reply):
@@ -305,7 +662,7 @@ class CsvTests(TestCase):
     def load(self, text):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "prices.csv"
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
             return read_price_csv(path)
 
     def test_yfinance_history_file_with_mixed_utc_offsets(self):
@@ -332,15 +689,123 @@ class CsvTests(TestCase):
             "Open,Close\n1,2\n": "no Date column",
             "Date,Open\n2024-01-02,2\n": "no Close column",
             "Date,Close\n2024-01-02,2\nTotal,2\n": "unreadable date",
+            "Date,Close\nnow,2\n": "YYYY-MM-DD",
+            "Date,Close\n01/02/2024,2\n": "YYYY-MM-DD",
+            "Date,Close\n2024-02-30,2\n": "unreadable date",
+            "Date,Close\n9999-12-31,2\n": "unreadable date",
+            "Date,Close\n2024-01-02,abc\n,2\n2024-01-04,3\n": r"2 bad row.*line 2 has an unusable price: 'abc'",
+            "Date,Close\n2024-01-02,1\n2024-01-03,2,9\n": "more cells than the first line",
+            "Date,Close\n2024-01-02,\n": "No observations",
+            "Date,Close\n": "No observations",
+            "Ticker,Date,Close\nMSFT,2024-01-02,1\nAAPL,2024-01-02,2\n": "several tickers",
+            "Date,Adj Close,Close\n2024-01-02,5,10\n": "both Close and Adj Close",
+            "Price,Adj Close,Close\nTicker,MSFT,MSFT\nDate,,\n2024-01-02,5,10\n": "both Close and Adj Close",
+            "Date,Close,Close\n2024-01-02,5,10\n": "more than one Date or Close",
+            "Date,Close\n2024-01-02 09:30:00,1\n2024-01-02 10:30:00,2\n": "several times for one day",
+            "Date,Close\n2024-01-02,1\n".encode("utf-16"): "UTF-8",
+            "Date,Close,x\n2024-01-02,1," + "a" * 200000 + "\n": "not a readable CSV",
         }
+        for price in ("$10", "0", "-3", "inf", "-inf", "1e999", '"1,010.5"', "1_000", "10 USD", "N/A"):
+            cases[f"Date,Close\n2024-01-02,{price}\n"] = "1 bad row.*unusable price.*no currency sign or thousands"
         for text, message in cases.items():
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 self.load(text)
 
 
+    def test_harmless_extras_are_ignored(self):
+        cases = (
+            "\n\nDate,Close\n2024-01-02,10\n\n2024-01-03,11\n",
+            "Date,Open,Close\n2024-01-02,1,10,\n2024-01-03,2,11,\n",
+            "Date, Close\r\n2024-01-02, 10\r\n2024-01-03, 11\r\n",
+            "\ufeffDate,Close\n2024-01-02,10\n2024-01-03,11\n",
+            "Close,Ticker,Date\n10,MSFT,2024-01-02\n11,MSFT,2024-01-03\n",
+            "Date,Close\n2024-01-03,11\n2024-01-02,10\n2024-01-04,\n2024-01-05,NaN\n",
+            "Date,Close\n2024-01-02,9\n2024-01-03,11\n2024-01-02,10\n",
+            "Price,Close,\nTicker,MSFT,\nDate,,\n2024-01-02,10,\n2024-01-03,11,\n",
+            "Price,Close\nTicker,MSFT\n2024-01-02,10\n2024-01-03,11\n",
+            "Date,Close\n2024-01-02 00:00:00-0500,10\n2024-01-03T00:00:00Z,11\n",
+        )
+        for text in cases:
+            with self.subTest(text):
+                frame = self.load(text)
+                self.assertEqual([str(day) for day in frame.index], ["2024-01-02 00:00:00", "2024-01-03 00:00:00"])
+                self.assertEqual(frame["Close"].tolist(), [10, 11])
+
+    def test_the_command_shows_a_message_for_a_bad_file(self):
+        errors = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stderr(errors):
+            path = Path(folder) / "prices.csv"
+            path.write_text("Date,Close\n2024-01-02,$10\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                run_main("--csv", str(path))
+        self.assertIn("1 bad row", errors.getvalue())
+
+
 class AppSmokeTests(TestCase):
+    def open_yahoo(self):
+        st.cache_data.clear()
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=APP_SECONDS)
+        return app.sidebar.radio[0].set_value("Yahoo Finance").run(timeout=APP_SECONDS)
+
+    def test_replay_numbers_match_an_independent_calculation(self):
+        close = sample_prices()["Close"]
+        values = close.to_numpy()
+        returns = np.diff(np.log(values))
+        days = np.arange(294, 420)  # The replay shows the last 30% of 420 rows.
+        mean, std = returns[:293].mean(), returns[:293].std()
+        windows = np.stack([(returns[day - 101:day - 1] - mean) / std for day in days])
+        scaled = np.asarray(load_model()(windows[..., None].astype("float32"), training=False)).ravel()
+        guesses = {"LSTM replay": values[days - 1] * np.exp(scaled * std + mean), "Previous close": values[days - 1]}
+
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=APP_SECONDS)
+        traces = {trace["name"]: trace for trace in json.loads(app.get("plotly_chart")[1].proto.spec)["data"]}
+        for name, guess in {"Observed close": values[days], **guesses}.items():
+            y = traces[name]["y"]
+            if isinstance(y, dict):
+                y = np.frombuffer(base64.b64decode(y["bdata"]), dtype=y["dtype"])
+            np.testing.assert_allclose(y, guess, rtol=1e-6)
+            self.assertEqual([str(x)[:10] for x in traces[name]["x"]], [f"{close.index[day]:%Y-%m-%d}" for day in days])
+        for name, guess in guesses.items():
+            errors = values[days] - guess
+            row = app.table[0].value.loc[name].astype(float)
+            self.assertAlmostEqual(row["MAE"], np.abs(errors).mean(), places=3)
+            self.assertAlmostEqual(row["RMSE"], np.sqrt((errors ** 2).mean()), places=3)
+
+    def test_a_loaded_ticker_is_shown_and_removed_when_the_next_load_fails(self):
+        app = self.open_yahoo()
+        app.text_input[0].set_value("  brk-b ")
+        with mock.patch("sequence_modeling.download_history", return_value=sample_prices()) as download:
+            app.button[0].click().run(timeout=APP_SECONDS)
+        self.assertEqual(download.call_args.args[0], "BRK-B")
+        self.assertLess(*download.call_args.args[1:])
+        self.assertTrue(app.subheader[0].value.startswith("BRK-B"))
+        app.text_input[0].set_value("OTHER")
+        with mock.patch("sequence_modeling.download_history", side_effect=ValueError("failed")):
+            app.button[0].click().run(timeout=APP_SECONDS)
+        self.assertEqual(len(app.error), 1)
+        app.run(timeout=APP_SECONDS)
+        self.assertFalse(app.subheader or app.get("plotly_chart"))
+
+    def test_wrong_input_never_starts_a_download(self):
+        for ticker, start in (("NOT A TICKER", date(2020, 1, 1)), ("MSFT", None), ("MSFT", date.today())):
+            app = self.open_yahoo()
+            app.text_input[0].set_value(ticker)
+            app.date_input[0].set_value(start)
+            with self.subTest(ticker, start=start), mock.patch("sequence_modeling.download_history") as download:
+                app.button[0].click().run(timeout=APP_SECONDS)
+                self.assertFalse(app.exception)
+                self.assertIn("a start date", app.error[0].value)
+                download.assert_not_called()
+
+    def test_a_model_that_cannot_load_shows_a_message(self):
+        st.cache_resource.clear()
+        with mock.patch("keras.models.load_model", side_effect=TypeError("input_axes")):
+            app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=APP_SECONDS)
+        self.assertFalse(app.exception)
+        self.assertIn("installed Keras cannot read", app.error[0].value)
+
     def test_offline_sample_loads_bundled_model_and_renders_both_charts(self):
-        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=APP_SECONDS)
         self.assertFalse(app.exception, [item.message for item in app.exception])
         self.assertFalse(app.error, [item.value for item in app.error])
         self.assertEqual(len(app.get("plotly_chart")), 2)
@@ -351,36 +816,37 @@ class AppSmokeTests(TestCase):
         self.assertIn("Previous close", app.get("plotly_chart")[1].proto.spec)
 
     def test_dates_reach_2000_and_stop_at_today(self):
-        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)
-        app.sidebar.radio[0].set_value("Yahoo Finance").run(timeout=45)
+        before = date.today()
+        app = self.open_yahoo()
+        after = date.today()  # Differs from `before` only when the test runs over midnight.
         for picker in app.date_input:
             self.assertLessEqual(picker.min, date(2000, 1, 1))
-            self.assertLessEqual(picker.max, date.today())
+            self.assertTrue(before <= picker.max <= after)
 
     def test_shortest_replay(self):
         for rows, charts in ((101, 1), (102, 2)):
             frame = sample_prices().iloc[:rows]
             with self.subTest(rows), mock.patch("sequence_modeling.sample_prices", return_value=frame):
-                app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)
+                app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=APP_SECONDS)
             self.assertFalse(app.exception or app.error)
             self.assertEqual(len(app.get("plotly_chart")), charts)
 
     def test_yahoo_errors_are_shown_as_they_are(self):
-        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)
-        app.sidebar.radio[0].set_value("Yahoo Finance").run(timeout=45)
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=APP_SECONDS)
+        app.sidebar.radio[0].set_value("Yahoo Finance").run(timeout=APP_SECONDS)
         app.text_input[0].set_value("OTHER")
         failure = PriceDataError("other", "The download library failed: ImpersonateError.")
         with mock.patch("sequence_modeling.download_history", side_effect=failure):
-            app.button[0].click().run(timeout=45)
+            app.button[0].click().run(timeout=APP_SECONDS)
         self.assertEqual(len(app.error), 1)
         self.assertIn("ImpersonateError", app.error[0].value)
         self.assertNotIn("network", app.error[0].value)
 
     def test_unexpected_errors_do_not_blame_the_network(self):
-        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=45)
-        app.sidebar.radio[0].set_value("Yahoo Finance").run(timeout=45)
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=APP_SECONDS)
+        app.sidebar.radio[0].set_value("Yahoo Finance").run(timeout=APP_SECONDS)
         app.text_input[0].set_value("CRASH")
         with mock.patch("sequence_modeling.download_history", side_effect=RuntimeError("x")):
-            app.button[0].click().run(timeout=45)
+            app.button[0].click().run(timeout=APP_SECONDS)
         self.assertIn("RuntimeError", app.error[0].value)
         self.assertNotIn("network", app.error[0].value)

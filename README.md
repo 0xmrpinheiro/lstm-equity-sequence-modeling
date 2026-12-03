@@ -9,7 +9,7 @@ tested it on 937 days it had never seen (2021-02-02 to 2024-10-22):
 | Method | Average error (MAE) | RMSE | MAE compared with previous close |
 | --- | --- | --- | --- |
 | Previous close (guess no change) | $3.622 | $4.770 | 1.0000 |
-| Drift (guess the average past change) | $3.621 | $4.768 | 0.9997 |
+| Drift (guess the average change in the training years) | $3.621 | $4.768 | 0.9997 |
 | LSTM, seed 41 | $3.625 | $4.763 | 1.0008 |
 | LSTM, seed 42 | $3.629 | $4.770 | 1.0018 |
 | LSTM, seed 43 | $3.621 | $4.766 | 0.9998 |
@@ -18,7 +18,8 @@ tested it on 937 days it had never seen (2021-02-02 to 2024-10-22):
 
 In the last column, below 1 is better than the previous close. The LSTM lands
 between 0.9995 and 1.0018. We would only name a winner if all five were more
-than 2% better or worse. This is one stock and one time span.
+than 2% better or worse. With fewer than five seeds, the benchmark always says
+"not enough seeds". This is one stock and one time span.
 [All numbers](docs/results/msft-2000-2024.json) ·
 [How to repeat the test](#repeat-the-test)
 
@@ -86,16 +87,25 @@ The test in the table above (it took about 30 minutes on 4 CPU cores):
 python -m Models.neural_network_forecaster --ticker MSFT --start 2000-01-01 --end 2024-10-23 --seed 41 42 43 44 45 --metrics-json results.json --save-csv prices.csv
 ```
 
-`--metrics-json` saves the scores. `--save-csv` saves the exact prices used, so
-you can run again on the same data:
+`--metrics-json` saves the scores after each seed, so a stopped run keeps the
+seeds that finished. `--save-csv` saves the exact prices used, so you can run
+again on the same data:
 
 ```sh
 python -m Models.neural_network_forecaster --csv prices.csv --seed 41 42 43 44 45
 ```
 
 `--csv` reads a file with `Date` and `Close` columns, or one saved from
-yfinance (`download` or `Ticker.history`) with one ticker in it. Existing files
-are never overwritten.
+yfinance (`download` or `Ticker.history`). The file must have:
+
+- one ticker, and one closing price per day
+- dates like `2024-01-31` (a time after the date is ignored)
+- prices as plain numbers above zero, like `1234.5`: no `$` and no `1,234.5`
+- no second, adjusted close column
+
+A day with an empty price is skipped. If the same date appears twice, the last
+row counts. Any other bad row stops the run, and the message says how many
+there are. Existing files are never overwritten.
 
 Your numbers may differ a little from ours. Yahoo's prices change by tiny
 amounts between downloads, and dollar errors shift after each new dividend. The
