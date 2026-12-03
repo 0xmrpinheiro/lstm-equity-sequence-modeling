@@ -42,8 +42,10 @@ def sha256(path):
 
 
 def run_main(*args):
-    with mock.patch("sys.argv", ["benchmark", *args]), contextlib.redirect_stdout(io.StringIO()):
+    printed = io.StringIO()
+    with mock.patch("sys.argv", ["benchmark", *args]), contextlib.redirect_stdout(printed):
         main()
+    return printed.getvalue()
 
 
 class SequenceTests(TestCase):
@@ -159,8 +161,9 @@ class BenchmarkTests(TestCase):
     def test_command_writes_metrics_and_a_csv_that_reloads_exactly(self):
         with tempfile.TemporaryDirectory() as folder:
             metrics, prices, model = (Path(folder) / name for name in ("m.json", "p.csv", "model.keras"))
-            run_main("--sample", "--epochs", "1", "--seed", "7", "--metrics-json", str(metrics),
-                     "--save-csv", str(prices), "--output", str(model))
+            printed = run_main("--sample", "--epochs", "1", "--seed", "7", "--metrics-json", str(metrics),
+                               "--save-csv", str(prices), "--output", str(model))
+            self.assertIn("at least 5 seeds", printed)
             result = json.loads(metrics.read_text(encoding="utf-8"))
             record = json.loads(model.with_suffix(".json").read_text(encoding="utf-8"))
             self.assertEqual(record["model_sha256"], sha256(model))

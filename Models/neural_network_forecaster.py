@@ -205,6 +205,8 @@ def print_summary(result):
     print(f"LSTM error divided by previous-close error: {summary['mae_ratio_min']:.4f} to "
           f"{summary['mae_ratio_max']:.4f} (below 1 means the LSTM did better).")
     print(f"Result: {summary['verdict']}.")
+    if len(result["lstm_runs"]) < 5:
+        print("Warning: use at least 5 seeds before trusting this result.")
 
 
 def write_json(path, value):
