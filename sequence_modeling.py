@@ -15,7 +15,7 @@ import pandas as pd
 
 LOOKBACK = 100
 ROOT = Path(__file__).resolve().parent
-MODEL_PATH = ROOT / "Models" / "neural_forecaster.keras"
+MODEL_PATH = ROOT / "Models" / "msft_return_lstm.keras"
 DOWNLOADER = ROOT / "yahoo_prices.py"
 DOWNLOAD_SECONDS = 120
 UTC_OFFSET_RE = re.compile(r"(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(?:Z|[+-]\d{2}:?\d{2})$")

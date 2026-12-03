@@ -1,0 +1,72 @@
+{
+  "model_file": "msft_return_lstm.keras",
+  "model_sha256": "b6213845b7313b152151596f5a228bd637452e7f8760604822aac0746ed69e77",
+  "source": {
+    "kind": "Yahoo Finance adjusted daily closes",
+    "ticker": "MSFT",
+    "start": "2000-01-01",
+    "end_exclusive": "2024-10-23",
+    "downloaded": "2026-12-03"
+  },
+  "data": {
+    "rows": 6241,
+    "first": "2000-01-03",
+    "last": "2024-10-22",
+    "close_csv_sha256": "9be3a19423ad97b76eefc942623b93a18221f6d69a59bfa814bbef84d25b1e8d"
+  },
+  "split": {
+    "training_ends": "2017-05-12",
+    "validation_ends": "2021-02-01",
+    "holdout_starts": "2021-02-02",
+    "holdout_ends": "2024-10-22",
+    "holdout_observations": 937
+  },
+  "settings": {
+    "lookback_returns": 100,
+    "max_epochs": 20,
+    "batch_size": 32,
+    "early_stopping_patience": 5,
+    "winner_margin": 0.02
+  },
+  "standardizer": {
+    "mean": 0.0001266256489949094,
+    "std": 0.01958508467474827
+  },
+  "baselines": {
+    "Previous close": {
+      "mae": 3.622060150830443,
+      "rmse": 4.769770855275674
+    },
+    "Drift": {
+      "mae": 3.620953477960823,
+      "rmse": 4.768474873985365
+    }
+  },
+  "lstm_runs": [
+    {
+      "seed": 42,
+      "epochs_run": 13,
+      "validation_loss": 0.9206991195678711,
+      "mae": 3.628568439024414,
+      "rmse": 4.770461609702733,
+      "mae_ratio": 1.0017968470767884,
+      "rmse_ratio": 1.0001448192057896
+    }
+  ],
+  "summary": {
+    "mae_ratio_min": 1.0017968470767884,
+    "mae_ratio_median": 1.0017968470767884,
+    "mae_ratio_max": 1.0017968470767884,
+    "verdict": "no clear difference"
+  },
+  "code_commit": "7391722fc559554d513521a09a576c435870e771",
+  "versions": {
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "tensorflow": "2.20.0",
+    "keras": "3.15.1",
+    "numpy": "2.2.6",
+    "pandas": "2.3.3",
+    "yfinance": "1.8.0"
+  }
+}

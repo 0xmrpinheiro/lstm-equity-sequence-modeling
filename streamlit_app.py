@@ -73,9 +73,9 @@ def show_replay(frame):
 
     st.subheader("Historical model replay")
     st.caption(
-        "Each point is a forecast of one day from the days before it. The bundled model was trained "
-        "on MSFT, so it may have seen these prices. This is not a fair test of skill. For one, run "
-        f"the benchmark in the repository. [How the model was made]({MODEL_CARD_URL})"
+        "Each point is a guess for one day, made from the days before it. This is not a fair test: the "
+        "bundled model was trained on MSFT, so it may have seen MSFT prices shown here. For a fair test, "
+        f"run the benchmark in the repository. [How the model was made]({MODEL_CARD_URL})"
     )
     start = max(LOOKBACK + 1, int(len(close) * 0.70), len(close) - 200)
     targets = np.arange(start, len(close))

@@ -18,10 +18,12 @@ from streamlit.testing.v1 import AppTest
 from Models.neural_network_forecaster import benchmark, main, prepare_holdout, verdict
 from sequence_modeling import (
     LOOKBACK,
+    MODEL_PATH,
     TICKER_RE,
     PriceDataError,
     clean_history,
     download_history,
+    load_model,
     predict_prices,
     price_errors,
     read_price_csv,
@@ -178,6 +180,39 @@ class BenchmarkTests(TestCase):
                 with self.subTest(option), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                     run_main("--sample", option, str(existing))
             self.assertEqual(existing.read_text(encoding="utf-8"), "keep me")
+
+
+class PublishedResultTests(TestCase):
+    def setUp(self):
+        self.result = json.loads((ROOT / "docs/results/msft-2000-2024.json").read_text(encoding="utf-8"))
+        self.record = json.loads(MODEL_PATH.with_suffix(".json").read_text(encoding="utf-8"))
+
+    def test_bundled_model_matches_its_record(self):
+        self.assertEqual(self.record["model_file"], MODEL_PATH.name)
+        self.assertEqual(self.record["model_sha256"], sha256(MODEL_PATH))
+        self.assertEqual(load_model().input_shape, (None, LOOKBACK, 1))
+
+    def test_readme_numbers_come_from_the_saved_results(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        base = self.result["baselines"]["Previous close"]["mae"]
+        rows = [("Previous close", self.result["baselines"]["Previous close"]), ("Drift", self.result["baselines"]["Drift"])]
+        rows += [(f"LSTM, seed {run['seed']}", run) for run in self.result["lstm_runs"]]
+        self.assertEqual(len(rows), 7)
+        for name, scores in rows:
+            numbers = f"| ${scores['mae']:.3f} | ${scores['rmse']:.3f} | {scores['mae'] / base:.4f} |"
+            self.assertTrue(any(line.startswith(f"| {name}") and line.endswith(numbers)
+                                for line in readme.splitlines()), (name, numbers))
+        summary = self.result["summary"]
+        self.assertIn(f"between {summary['mae_ratio_min']:.4f} and {summary['mae_ratio_max']:.4f}", readme)
+        self.assertEqual(summary["verdict"], "no clear difference")
+
+    def test_model_card_numbers_come_from_the_record(self):
+        card = (ROOT / "Models/MODEL_CARD.md").read_text(encoding="utf-8")
+        run = self.record["lstm_runs"][0]
+        self.assertIn(f"${run['mae']:.3f}", card)
+        self.assertIn(f"${self.record['baselines']['Previous close']['mae']:.3f}", card)
+        self.assertIn(f"ran {run['epochs_run']}", card)
+        self.assertIn(self.record["split"]["training_ends"], card)
 
 
 class DownloadTests(TestCase):
