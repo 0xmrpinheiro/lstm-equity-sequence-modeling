@@ -27,6 +27,10 @@ python -m Models.neural_network_forecaster --ticker MSFT --start 2000-01-01 --en
 package versions, code commit, and SHA-256 fingerprints of the model and of the
 price file.
 
+After training, we saved the file again with Keras 3.10.0 so that every Keras
+version we allow can load it. The weights did not change, and neither did the
+guesses. The record keeps the fingerprint of the original file.
+
 The price file is not in this repository. Yahoo's prices differ by tiny amounts
 from one download to the next, so a new download will not match the price
 fingerprint. The scores did match to four digits when we trained again.

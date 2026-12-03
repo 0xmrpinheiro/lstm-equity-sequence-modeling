@@ -1,6 +1,12 @@
 {
   "model_file": "msft_return_lstm.keras",
-  "model_sha256": "b6213845b7313b152151596f5a228bd637452e7f8760604822aac0746ed69e77",
+  "model_sha256": "0edf4fb9f3b628dd87b771538eedd9c38e2c1b134e400e03194fb99cc50220c0",
+  "weights_sha256": "521b1dcc5ec6741126933988b763f3a0ff6c0c6d1b4beb09d4ef039c3b21f3fa",
+  "resaved": {
+    "keras": "3.10.0",
+    "original_model_sha256": "b6213845b7313b152151596f5a228bd637452e7f8760604822aac0746ed69e77",
+    "note": "The trained model was saved again with Keras 3.10.0, so that Keras 3.10 and later can load it. The weights are the same. The verdict below was updated to the rule that asks for five seeds."
+  },
   "source": {
     "kind": "Yahoo Finance adjusted daily closes",
     "ticker": "MSFT",
@@ -57,7 +63,7 @@
     "mae_ratio_min": 1.0017968470767884,
     "mae_ratio_median": 1.0017968470767884,
     "mae_ratio_max": 1.0017968470767884,
-    "verdict": "no clear difference"
+    "verdict": "not enough seeds"
   },
   "code_commit": "7391722fc559554d513521a09a576c435870e771",
   "versions": {
