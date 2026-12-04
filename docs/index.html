@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>Can an LSTM beat yesterday's close?</title>
+  <meta name="description" content="A small LSTM that runs in your browser, compared with simply guessing that the price will not change. Try it on made-up prices or your own CSV file.">
+  <meta property="og:title" content="Can an LSTM beat yesterday's close?">
+  <meta property="og:description" content="In our test, no. They tie. Try the model in your browser.">
+  <meta property="og:url" content="https://0xmrpinheiro.github.io/lstm-equity-sequence-modeling/">
+  <meta property="og:image" content="https://0xmrpinheiro.github.io/lstm-equity-sequence-modeling/web-demo.png">
+  <meta property="og:image:alt" content="The demo: closing prices, then a chart of the observed close, the previous close and the LSTM.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://0xmrpinheiro.github.io/lstm-equity-sequence-modeling/">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="demo.css">
+  <script type="module" src="demo.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">LSTM Equity Sequence Modeling</p>
+      <h1>Can an LSTM beat yesterday's close?</h1>
+      <p class="lead">An LSTM is a small neural network that reads a series of numbers. In our test on MSFT
+        prices it tied with the simplest guess there is: tomorrow's price will be the same as today's.</p>
+      <a class="repo-link" href="https://github.com/0xmrpinheiro/lstm-equity-sequence-modeling">Code and full method on GitHub</a>
+    </header>
+
+    <noscript><p class="status error">This demo needs JavaScript.</p></noscript>
+
+    <section class="controls" aria-label="Prices to use">
+      <button id="sample" type="button">Use made-up prices</button>
+      <label for="file">Use your own CSV file
+        <input id="file" type="file" accept=".csv,text/csv">
+      </label>
+      <p class="hint">The file needs <code>Date</code> and <code>Close</code> columns, one ticker and at least 102 days.
+        See the <a href="sample.csv" download>example file</a>. Your file is not uploaded anywhere.</p>
+    </section>
+
+    <p id="status" class="status" role="status">Loading…</p>
+
+    <div id="results" hidden>
+      <section class="card">
+        <h2>Closing prices</h2>
+        <svg id="price-chart" viewBox="0 0 960 330" role="slider" tabindex="0" aria-label="Closing prices, one day at a time"></svg>
+        <p id="price-readout" class="readout"></p>
+      </section>
+
+      <section class="card">
+        <h2>What the LSTM would have guessed</h2>
+        <p>Each point is a guess for one day, made only from the days before it.</p>
+        <p class="legend" aria-hidden="true"><span class="observed">Observed close</span>
+          <span class="previous">Previous close</span> <span class="lstm">LSTM</span></p>
+        <svg id="replay-chart" viewBox="0 0 960 330" role="slider" tabindex="0" aria-label="Observed close, previous close and LSTM, one day at a time"></svg>
+        <p id="replay-readout" class="readout"></p>
+        <table>
+          <caption>Average error over these <span id="replay-days"></span> days. Lower is better.</caption>
+          <thead><tr><th scope="col">Method</th><th scope="col">MAE</th><th scope="col">RMSE</th></tr></thead>
+          <tbody id="replay-errors"></tbody>
+        </table>
+        <p class="hint">This is only an illustration. The model was trained on MSFT, so it may have seen MSFT prices
+          that you load here. The table below is the fair test.</p>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>The fair test</h2>
+      <p id="test-note">MSFT, 937 days the model had never seen (2021-02-02 to 2024-10-22), trained five times.
+        In the last column, below 1 is better than the previous close.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th scope="col">Method</th><th scope="col">MAE</th><th scope="col">RMSE</th><th scope="col">Compared with previous close</th></tr></thead>
+          <tbody id="test-errors"></tbody>
+        </table>
+      </div>
+      <p>We would only name a winner if all five were more than 2% better or worse. This is one stock and one time
+        span. MAE is the average size of the error. RMSE counts large errors more.</p>
+    </section>
+
+    <footer>
+      <p>For learning only, not investment advice. The model runs in your browser and the page loads nothing from other
+        sites. To load prices by ticker, <a href="https://github.com/0xmrpinheiro/lstm-equity-sequence-modeling#quick-start">run
+        the Python app on your computer</a>.</p>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,20 +1,27 @@
 """Offline-first demonstration of LSTM sequence modeling, not a benchmark."""
 
+import logging
 from datetime import date, timedelta
 
-import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 from sequence_modeling import (
     LOOKBACK,
+    TICKER_EXAMPLES,
     TICKER_RE,
     download_history,
-    fit_scaler,
     load_model,
-    predict_prices,
+    replay,
     sample_prices,
-    windows_for_targets,
+)
+
+
+LOGGER = logging.getLogger(__name__)
+EARLIEST_DATE = date(1990, 1, 1)
+MODEL_CARD_URL = (
+    "https://github.com/0xmrpinheiro/lstm-equity-sequence-modeling/blob/main/Models/MODEL_CARD.md"
 )
 
 
@@ -55,29 +62,33 @@ def show_history(frame):
 
 def show_replay(frame):
     close = frame["Close"]
-    if len(close) <= LOOKBACK:
-        st.info("The replay needs at least 101 closing observations.")
+    if len(close) < LOOKBACK + 2:
+        st.info(f"The replay needs at least {LOOKBACK + 2} closing prices.")
         return
 
     st.subheader("Historical model replay")
     st.caption(
-        "Illustration only. The bundled model is reused as-is, and this chart is not a "
-        "holdout evaluation. For an apples-to-apples comparison with the previous close, "
-        "run the separate benchmark from the repository."
+        "Each point is a guess for one day, made from the days before it. This is not a fair test: the "
+        "bundled model was trained on MSFT, so it may have seen MSFT prices shown here. For a fair test, "
+        f"run the benchmark in the repository. [How the model was made]({MODEL_CARD_URL})"
     )
-    start = max(LOOKBACK, int(len(close) * 0.70), len(close) - 200)
-    targets = np.arange(start, len(close))
-    scaler = fit_scaler(close, start)
-    scaled = scaler.transform(close.to_numpy().reshape(-1, 1))
-    inputs, _ = windows_for_targets(scaled, targets)
     with st.spinner("Running the bundled LSTM..."):
-        model = demo_model()
-        predictions = predict_prices(model, inputs, scaler)
+        result = replay(demo_model(), close)
+    days = close.index[result["start"]:]
     fig = go.Figure()
-    fig.add_scatter(x=close.index[targets], y=close.iloc[targets], name="Observed close")
-    fig.add_scatter(x=close.index[targets], y=predictions, name="LSTM replay")
+    fig.add_scatter(x=days, y=result["actual"], name="Observed close")
+    fig.add_scatter(x=days, y=result["previous"], name="Previous close", line_dash="dot")
+    fig.add_scatter(x=days, y=result["predictions"], name="LSTM replay")
     fig.update_layout(xaxis_title="Date", yaxis_title="Price")
     st.plotly_chart(fig, width="stretch", key="replay")
+
+    scores = {"LSTM replay": result["lstm"], "Previous close": result["previous_close"]}
+    table = pd.DataFrame(scores).T.rename(columns={"mae": "MAE", "rmse": "RMSE"})
+    st.table(table.style.format("{:.4f}"))
+    st.caption(
+        f"Average error over these {len(days)} days, in price units. Lower is better. "
+        "Previous close means guessing that the price does not change."
+    )
 
 
 def main():
@@ -86,25 +97,33 @@ def main():
     st.caption("Explore price sequences and a bundled LSTM. Educational demo, not investment advice.")
     source = st.sidebar.radio("Data source", ["Synthetic sample (offline)", "Yahoo Finance"])
     if source == "Synthetic sample (offline)":
-        st.info("Showing a generated price series. These are not prices for a real ticker.")
+        st.info(
+            "Showing a generated price series. These are not prices for a real ticker. "
+            "The generated noise averages out by design, so the LSTM can look better here than on real prices."
+        )
         frame = sample_prices()
     else:
         with st.sidebar.form("history"):
             ticker = st.text_input("Ticker", "MSFT").strip().upper()
             end = date.today()
-            start = st.date_input("Start date", end - timedelta(days=365 * 3))
-            end = st.date_input("End date (exclusive)", end)
+            limits = {"min_value": EARLIEST_DATE, "max_value": end}
+            start = st.date_input("Start date", end - timedelta(days=365 * 3), **limits)
+            end = st.date_input("End date (exclusive)", end, **limits)
             submitted = st.form_submit_button("Load history")
         if submitted:
             st.session_state.pop("downloaded_history", None)
-            if not TICKER_RE.fullmatch(ticker) or start >= end:
-                st.error("Enter a valid ticker and an end date after the start date.")
+            if None in (start, end) or not TICKER_RE.fullmatch(ticker) or start >= end:
+                st.error(f"Enter {TICKER_EXAMPLES}, a start date, and an end date after it.")
                 return
             try:
                 with st.spinner("Fetching adjusted daily prices..."):
                     st.session_state["downloaded_history"] = (ticker, fetch_prices(ticker, start, end))
-            except Exception:
-                st.error("Couldn't load prices. Check the ticker, date range, and network or try the offline sample.")
+            except ValueError as error:
+                st.error(f"{error} You can also try the offline sample.")
+                return
+            except Exception as error:
+                LOGGER.exception("Loading %s failed", ticker)
+                st.error(f"Loading prices failed unexpectedly ({type(error).__name__}). See the app log for details.")
                 return
         if "downloaded_history" not in st.session_state:
             st.info("Choose a ticker and select Load history, or try the offline sample.")

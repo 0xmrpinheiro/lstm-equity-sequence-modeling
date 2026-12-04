@@ -1,3 +1,7 @@
+# Files the README tells you to create
+/prices.csv
+/results.json
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

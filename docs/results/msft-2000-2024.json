@@ -1,0 +1,106 @@
+{
+  "source": {
+    "kind": "Yahoo Finance adjusted daily closes",
+    "ticker": "MSFT",
+    "start": "2000-01-01",
+    "end_exclusive": "2024-10-23",
+    "downloaded": "2026-12-03"
+  },
+  "data": {
+    "rows": 6241,
+    "first": "2000-01-03",
+    "last": "2024-10-22",
+    "close_csv_sha256": "e798b27acfeae0882c5d661304fd8cea237cfb1d618910f099a8bd232befad0f"
+  },
+  "split": {
+    "training_ends": "2017-05-12",
+    "validation_ends": "2021-02-01",
+    "holdout_starts": "2021-02-02",
+    "holdout_ends": "2024-10-22",
+    "holdout_observations": 937
+  },
+  "settings": {
+    "lookback_returns": 100,
+    "max_epochs": 20,
+    "batch_size": 32,
+    "early_stopping_patience": 5,
+    "winner_margin": 0.02
+  },
+  "standardizer": {
+    "mean": 0.00012662576284411947,
+    "std": 0.019585087214299985
+  },
+  "baselines": {
+    "Previous close": {
+      "mae": 3.62206047652498,
+      "rmse": 4.769770904935093
+    },
+    "Drift": {
+      "mae": 3.620953998093008,
+      "rmse": 4.768474921888868
+    }
+  },
+  "lstm_runs": [
+    {
+      "seed": 41,
+      "epochs_run": 20,
+      "validation_loss": 0.9085526466369629,
+      "mae": 3.625097520743644,
+      "rmse": 4.763250826185966,
+      "mae_ratio": 1.0008384852319134,
+      "rmse_ratio": 0.9986330415277637
+    },
+    {
+      "seed": 42,
+      "epochs_run": 13,
+      "validation_loss": 0.9206995964050293,
+      "mae": 3.628569034705798,
+      "rmse": 4.77046151902881,
+      "mae_ratio": 1.0017969214547908,
+      "rmse_ratio": 1.0001447897828808
+    },
+    {
+      "seed": 43,
+      "epochs_run": 8,
+      "validation_loss": 0.9252826571464539,
+      "mae": 3.6212689791517243,
+      "rmse": 4.76573663537107,
+      "mae_ratio": 0.999781478697447,
+      "rmse_ratio": 0.9991542005592241
+    },
+    {
+      "seed": 44,
+      "epochs_run": 12,
+      "validation_loss": 0.9236549139022827,
+      "mae": 3.623908688029031,
+      "rmse": 4.766004015705049,
+      "mae_ratio": 1.0005102652250093,
+      "rmse_ratio": 0.9992102578289145
+    },
+    {
+      "seed": 45,
+      "epochs_run": 11,
+      "validation_loss": 0.9251489639282227,
+      "mae": 3.6202605794707075,
+      "rmse": 4.763140924897024,
+      "mae_ratio": 0.9995030737156549,
+      "rmse_ratio": 0.9986100003186296
+    }
+  ],
+  "summary": {
+    "mae_ratio_min": 0.9995030737156549,
+    "mae_ratio_median": 1.0005102652250093,
+    "mae_ratio_max": 1.0017969214547908,
+    "verdict": "no clear difference"
+  },
+  "code_commit": "7391722fc559554d513521a09a576c435870e771",
+  "versions": {
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "tensorflow": "2.20.0",
+    "keras": "3.15.1",
+    "numpy": "2.2.6",
+    "pandas": "2.3.3",
+    "yfinance": "1.8.0"
+  }
+}

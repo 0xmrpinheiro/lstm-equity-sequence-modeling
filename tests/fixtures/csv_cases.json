@@ -1,0 +1,327 @@
+[
+ {
+  "name": "plain",
+  "text": "Date,Close\n2024-01-02,10\n2024-01-03,10.5\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ],
+   [
+    "2024-01-03",
+    10.5
+   ]
+  ]
+ },
+ {
+  "name": "byte-order mark, Windows line ends, no last line end",
+  "text": "\ufeffDate,Close\r\n2024-01-02,10\r\n2024-01-03,11",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ],
+   [
+    "2024-01-03",
+    11
+   ]
+  ]
+ },
+ {
+  "name": "old Mac line ends",
+  "text": "Date,Close\r2024-01-02,10\r2024-01-03,11\r",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ],
+   [
+    "2024-01-03",
+    11
+   ]
+  ]
+ },
+ {
+  "name": "quoted cells",
+  "text": "Date,\"Close\",Note\n\"2024-01-02\",\"10\",\"a, \"\"b\"\"\nc\"\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ]
+  ]
+ },
+ {
+  "name": "other columns and spaces",
+  "text": "Open, Date , Close \n1, 2024-01-02 , 10 \n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ]
+  ]
+ },
+ {
+  "name": "unsorted",
+  "text": "Date,Close\n2024-01-03,11\n2024-01-02,10\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ],
+   [
+    "2024-01-03",
+    11
+   ]
+  ]
+ },
+ {
+  "name": "the last of two equal dates counts",
+  "text": "Date,Close\n2024-01-02,10\n2024-01-02,12\n",
+  "rows": [
+   [
+    "2024-01-02",
+    12
+   ]
+  ]
+ },
+ {
+  "name": "empty prices and lines are skipped",
+  "text": "Date,Close\n\n2024-01-02,\n2024-01-03,NaN\n2024-01-04,null\n,\n2024-01-05,5\n",
+  "rows": [
+   [
+    "2024-01-05",
+    5
+   ]
+  ]
+ },
+ {
+  "name": "times and offsets",
+  "text": "Date,Close\n2024-01-02 00:00:00-05:00,10\n2024-07-02T00:00:00.000Z,11\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ],
+   [
+    "2024-07-02",
+    11
+   ]
+  ]
+ },
+ {
+  "name": "ways to write a price",
+  "text": "Date,Close\n2024-01-01,1e2\n2024-01-02,+5\n2024-01-03,.5\n2024-01-04,5.\n2024-01-05,1E-2\n",
+  "rows": [
+   [
+    "2024-01-01",
+    100
+   ],
+   [
+    "2024-01-02",
+    5
+   ],
+   [
+    "2024-01-03",
+    0.5
+   ],
+   [
+    "2024-01-04",
+    5
+   ],
+   [
+    "2024-01-05",
+    0.01
+   ]
+  ]
+ },
+ {
+  "name": "yfinance download",
+  "text": "Price,Close,High\nTicker,MSFT,MSFT\nDate,,\n2024-01-02,10,11\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ]
+  ]
+ },
+ {
+  "name": "yfinance download by ticker",
+  "text": "Ticker,MSFT,MSFT\nPrice,Open,Close\nDate,,\n2024-01-02,9,10\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ]
+  ]
+ },
+ {
+  "name": "one ticker column",
+  "text": "Date,Ticker,Close\n2024-01-02,MSFT,10\n2024-01-03,MSFT,11\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ],
+   [
+    "2024-01-03",
+    11
+   ]
+  ]
+ },
+ {
+  "name": "short row",
+  "text": "Close,Date,Note\n10,2024-01-02\n",
+  "rows": [
+   [
+    "2024-01-02",
+    10
+   ]
+  ]
+ },
+ {
+  "name": "leap day",
+  "text": "Date,Close\n2024-02-29,10\n",
+  "rows": [
+   [
+    "2024-02-29",
+    10
+   ]
+  ]
+ },
+ {
+  "name": "empty",
+  "text": "",
+  "error": "empty"
+ },
+ {
+  "name": "only blank lines",
+  "text": "\n , \n",
+  "error": "empty"
+ },
+ {
+  "name": "no close",
+  "text": "Date,Price\n2024-01-02,10\n",
+  "error": "Close"
+ },
+ {
+  "name": "no date",
+  "text": "Day,Close\n2024-01-02,10\n",
+  "error": "Date"
+ },
+ {
+  "name": "lower case names",
+  "text": "date,close\n2024-01-02,10\n",
+  "error": "Date or Close"
+ },
+ {
+  "name": "two close columns",
+  "text": "Date,Close,Close\n2024-01-02,10,11\n",
+  "error": "more than one"
+ },
+ {
+  "name": "adjusted close too",
+  "text": "Date,Close,Adj Close\n2024-01-02,10,9\n",
+  "error": "Adj Close"
+ },
+ {
+  "name": "several tickers",
+  "text": "Date,Symbol,Close\n2024-01-02,A,10\n2024-01-02,B,11\n",
+  "error": "several tickers"
+ },
+ {
+  "name": "several tickers from yfinance",
+  "text": "Price,Close,Close\nTicker,A,B\nDate,,\n2024-01-02,10,11\n",
+  "error": "several tickers"
+ },
+ {
+  "name": "other date order",
+  "text": "Date,Close\n02/01/2024,10\n",
+  "error": "unreadable date"
+ },
+ {
+  "name": "impossible date",
+  "text": "Date,Close\n2023-02-29,10\n",
+  "error": "unreadable date"
+ },
+ {
+  "name": "impossible month",
+  "text": "Date,Close\n2023-13-01,10\n",
+  "error": "unreadable date"
+ },
+ {
+  "name": "date too far in the past",
+  "text": "Date,Close\n1500-01-01,10\n",
+  "error": "unreadable date"
+ },
+ {
+  "name": "thousands separator",
+  "text": "Date,Close\n2024-01-02,\"1,234.5\"\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "currency sign",
+  "text": "Date,Close\n2024-01-02,$10\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "underscore",
+  "text": "Date,Close\n2024-01-02,1_000\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "hexadecimal",
+  "text": "Date,Close\n2024-01-02,0x10\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "zero",
+  "text": "Date,Close\n2024-01-02,0\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "negative",
+  "text": "Date,Close\n2024-01-02,-1\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "infinite",
+  "text": "Date,Close\n2024-01-02,inf\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "too large",
+  "text": "Date,Close\n2024-01-02,1e999\n",
+  "error": "unusable price"
+ },
+ {
+  "name": "more cells than names",
+  "text": "Date,Close\n2024-01-02,10,11\n",
+  "error": "more cells"
+ },
+ {
+  "name": "semicolons",
+  "text": "Date;Close\n2024-01-02;10\n",
+  "error": "Date or Close"
+ },
+ {
+  "name": "several times a day",
+  "text": "Date,Close\n2024-01-02 09:00,10\n2024-01-02 10:00,11\n",
+  "error": "several times"
+ },
+ {
+  "name": "no prices",
+  "text": "Date,Close\n2024-01-02,\n",
+  "error": "No observations"
+ },
+ {
+  "name": "only names",
+  "text": "Date,Close\n",
+  "error": "No observations"
+ },
+ {
+  "name": "bad row count",
+  "text": "Date,Close\nx,10\ny,11\n2024-01-02,1\n",
+  "error": "2 bad row"
+ }
+]
