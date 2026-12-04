@@ -116,7 +116,8 @@ A quick offline check with made-up prices:
 python -m Models.neural_network_forecaster --sample --epochs 1
 ```
 
-It took about 20 seconds and printed (TensorFlow may add its own log lines):
+It took under 30 seconds in our runs and printed this (times vary, and
+TensorFlow may add its own log lines):
 
 ```text
 Source: synthetic sample (not market performance)
