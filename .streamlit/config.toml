@@ -1,2 +1,6 @@
 [browser]
 gatherUsageStats = false
+
+[server]
+# Start the app without asking for an email address on the first run.
+showEmailPrompt = false
