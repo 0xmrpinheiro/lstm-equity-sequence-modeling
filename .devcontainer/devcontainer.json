@@ -17,7 +17,7 @@
       ]
     }
   },
-  "postCreateCommand": "python -m pip install --user -r requirements.txt",
+  "postCreateCommand": "python -m pip install --user -r requirements.txt -c constraints.txt",
   "postAttachCommand": {
     "server": "python -m streamlit run streamlit_app.py"
   },
