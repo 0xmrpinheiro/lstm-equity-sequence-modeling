@@ -31,12 +31,13 @@ your file is not uploaded. To load prices by ticker, run the Python app below.
 
 ## Quick start
 
-This runs the Python app on your computer. It starts with made-up prices and,
-once installed, needs no internet.
+The quickest way is the
+[browser demo](https://0xmrpinheiro.github.io/lstm-equity-sequence-modeling/):
+nothing to install.
 
-Use **Python 3.12** on 64-bit Windows or Linux, or on Apple Silicon macOS,
-matching [`.python-version`](.python-version).
-Install the dependencies from [`requirements.txt`](requirements.txt).
+To run the Python app on your computer, you need Git and Python 3.12 (3.11 and
+3.13 also work, see [Supported](#supported)). The app starts with made-up
+prices and, once installed, needs no internet.
 
 ```sh
 git clone https://github.com/0xmrpinheiro/lstm-equity-sequence-modeling.git
@@ -47,7 +48,7 @@ cd lstm-equity-sequence-modeling
 
 ```sh
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt -c constraints.txt
 .venv/bin/python -m streamlit run streamlit_app.py
 ```
 
@@ -55,15 +56,44 @@ python3.12 -m venv .venv
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints.txt
 .\.venv\Scripts\python.exe -m streamlit run streamlit_app.py
 ```
 
-Open `http://localhost:8501`. Choose **Yahoo Finance** in the sidebar to load
-adjusted daily prices for a ticker, such as MSFT, BRK-B, ^GSPC, BTC-USD, or
-7203.T. The end date itself is not included.
+[`requirements.txt`](requirements.txt) lists the packages.
+[`constraints.txt`](constraints.txt) pins the exact versions that passed the
+tests, so every install gets the same packages.
+
+Open `http://localhost:8501`. Press Ctrl+C in the terminal to stop the app.
+Choose **Yahoo Finance** in the sidebar to load adjusted daily prices for a
+ticker, such as MSFT, BRK-B, ^GSPC, BTC-USD, or 7203.T. The end date itself is
+not included.
 
 ![The Python app: made-up closing prices, then a chart of the observed close, the previous close and the LSTM, with an error table](docs/lstm-demo.png)
+
+## Supported
+
+- Python 3.11 (3.11.5 or newer), 3.12 and 3.13, on 64-bit (x86-64) Linux and
+  Windows and on Apple Silicon macOS. CI tests each one.
+- Not Python 3.14: TensorFlow 2.20, which this project needs, has no build for
+  it.
+- Not Intel Macs: TensorFlow 2.20 has no build for them.
+- The browser demo's tests need Node 22 or newer.
+
+## What this is and is not
+
+It is:
+
+- a small, careful test of one LSTM against the simplest guess (no change), on
+  one stock
+- an app and a browser demo that show the model's one-day-ahead guesses next
+  to the previous close
+
+It is not:
+
+- a trading tool or investment advice
+- proof that an LSTM can, or cannot, predict other stocks or other years
+- a forecast of the future: every guess uses real prices up to the day before
 
 ## The demo is not the test
 
@@ -75,14 +105,34 @@ The [model card](Models/MODEL_CARD.md) says how the bundled model was made.
 
 ## Repeat the test
 
-Run these from the repository folder. First turn on the virtual environment:
-`source .venv/bin/activate` (macOS, Linux) or `.\.venv\Scripts\Activate.ps1`
-(Windows PowerShell).
+Run these from the repository folder. First turn on the virtual environment
+from the quick start: `source .venv/bin/activate` (macOS, Linux) or
+`.\.venv\Scripts\Activate.ps1` (Windows PowerShell). If Windows refuses to run
+that script, type `.\.venv\Scripts\python.exe` instead of `python` below.
 
 A quick offline check with made-up prices:
 
 ```sh
 python -m Models.neural_network_forecaster --sample --epochs 1
+```
+
+It took about 20 seconds and printed (TensorFlow may add its own log lines):
+
+```text
+Source: synthetic sample (not market performance)
+Note: its noise averages out by design, so a model can beat the previous close here.
+Training with seed 42
+7/7 - 10s - 1s/step - loss: 1.0639 - val_loss: 1.0303
+Data: 420 rows, 2023-01-02 to 2024-08-09
+Training ends: 2024-02-15
+Validation ends: 2024-05-14
+Holdout: 2024-05-15 to 2024-08-09 (63 observations)
+LSTM (seed 42): MAE=1.1890, RMSE=1.5218, MAE ratio=0.9785
+Previous close: MAE=1.2151, RMSE=1.5239
+Drift: MAE=1.1953, RMSE=1.5263
+LSTM error divided by previous-close error: 0.9785 to 0.9785 (below 1 means the LSTM did better).
+Result: not enough seeds.
+Warning: use at least 5 seeds before trusting this result.
 ```
 
 The test in the table above (it took about 30 minutes on 4 CPU cores):
@@ -138,6 +188,8 @@ close there. Nothing here is investment advice.
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+If you have pytest installed, plain `pytest` runs the same tests.
 
 The tests need no internet. They check, among other things, that changing
 holdout prices never changes the scaling, the training data or the trained
