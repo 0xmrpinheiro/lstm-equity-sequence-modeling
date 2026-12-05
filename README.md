@@ -213,4 +213,4 @@ After changing the bundled model, write the browser's copy again:
 python -m Models.export_web_demo
 ```
 
-Licensed under [GPL-3.0](LICENSE).
+Licensed under the [MIT license](LICENSE).

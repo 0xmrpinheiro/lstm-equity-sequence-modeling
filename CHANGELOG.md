@@ -9,6 +9,7 @@ Compared with the project as it was in March 2026 (commit `28d8c3a`).
 
 ### Changed
 
+- The license is now MIT. Before, it was GPL-3.0.
 - The model now reads daily log returns instead of price levels. Returns are
   scaled with the training days only, so later prices cannot leak into the
   scaling, the training data or the trained model.
