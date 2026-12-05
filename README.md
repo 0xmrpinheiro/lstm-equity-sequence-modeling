@@ -29,6 +29,10 @@ your file is not uploaded. To load prices by ticker, run the Python app below.
 
 [![The browser demo: made-up closing prices, then a chart of the observed close, the previous close and the LSTM](docs/web-demo.png)](https://0xmrpinheiro.github.io/lstm-equity-sequence-modeling/)
 
+**Status: complete.** This benchmark is finished. It still gets bug fixes and
+dependency updates, but no new features are planned. If something is broken,
+[open an issue](https://github.com/0xmrpinheiro/lstm-equity-sequence-modeling/issues/new).
+
 ## Quick start
 
 The quickest way is the
