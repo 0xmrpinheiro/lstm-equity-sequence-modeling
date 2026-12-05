@@ -1,8 +1,8 @@
 # Python 3.11.5+ to 3.13. constraints.txt pins the exact versions that passed the tests.
 streamlit>=1.51,<2
-tensorflow==2.20.0
+tensorflow==2.22.0
 keras>=3.10,<4
-plotly>=5.19,<7
-numpy>=1.26,<2.3
-pandas>=2.2,<3
+plotly>=7.2.0,<8
+numpy>=2.5.5,<2.6
+pandas>=3.1.2,<4
 yfinance>=1,<2
