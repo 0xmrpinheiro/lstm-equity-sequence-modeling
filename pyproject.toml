@@ -1,0 +1,4 @@
+# Settings for pytest only. This repository is not an installable package.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -4,37 +4,162 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 6 * * 1'  # Every Monday: new known vulnerabilities, runner changes and Yahoo changes.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  TF_CPP_MIN_LOG_LEVEL: '2'
+  TF_NUM_INTEROP_THREADS: '2'
+  TF_NUM_INTRAOP_THREADS: '2'
+
 jobs:
-  verify:
+  python-tests:
+    name: python ${{ matrix.python }} on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.11', '3.12', '3.13']
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    env:
-      TF_CPP_MIN_LOG_LEVEL: '2'
-      TF_NUM_INTEROP_THREADS: '2'
-      TF_NUM_INTRAOP_THREADS: '2'
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version-file: .python-version
+          python-version: ${{ matrix.python }}
           cache: pip
-      - run: python -m pip install -r requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            constraints.txt
+      - run: python -m pip install -r requirements.txt -c constraints.txt
       - run: python -m pip check
       - run: python -m unittest discover -s tests -v
+      - name: Exercise offline training and the previous-close baseline
+        run: python -m Models.neural_network_forecaster --sample --epochs 1
+
+  node-tests:
+    name: browser demo on node 22
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Check the browser demo against the Python model
         run: node --test tests/web_demo.test.mjs tests/web_page.test.mjs
-      - name: Exercise offline training and the previous-close baseline
-        run: python -m Models.neural_network_forecaster --sample --epochs 1
+
+  # The README quick start as written (without the clone), then a check that the app answers.
+  quickstart:
+    name: quick start on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      # The README commands, except that --server.headless true stops Streamlit from
+      # opening a browser on the runner. The email prompt is off in .streamlit/config.toml.
+      - name: Quick start (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -e
+          python3.12 -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt -c constraints.txt
+          .venv/bin/python -m streamlit run streamlit_app.py --server.headless true &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://localhost:8501/_stcore/health; then exit 0; fi
+            sleep 2
+          done
+          echo "The app did not answer within 2 minutes."
+          exit 1
+      - name: Quick start (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          py -3.12 -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Start-Process -FilePath .\.venv\Scripts\python.exe -ArgumentList '-m', 'streamlit', 'run', 'streamlit_app.py', '--server.headless', 'true'
+          foreach ($i in 1..60) {
+            try {
+              (Invoke-WebRequest -UseBasicParsing http://localhost:8501/_stcore/health).Content
+              exit 0
+            } catch { Start-Sleep -Seconds 2 }
+          }
+          Write-Output "The app did not answer within 2 minutes."
+          exit 1
+
+  pip-audit:
+    name: known vulnerabilities in pinned packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-audit
+      - name: Audit the exact versions in constraints.txt
+        run: pip-audit --strict --no-deps --disable-pip -r constraints.txt
+
+  # Weekly only. Yahoo can be slow or limit requests, so a failure here never blocks.
+  live-yahoo:
+    name: live Yahoo download (weekly, non-blocking)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # A failure shows as a red job but does not fail the run or `all checks passed`.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            constraints.txt
+      - run: python -m pip install -r requirements.txt -c constraints.txt
+      - name: Download one month of MSFT prices
+        run: >-
+          python -c "from datetime import date;
+          from sequence_modeling import download_history;
+          prices = download_history('MSFT', date(2024, 1, 1), date(2024, 2, 1));
+          print(len(prices), 'days, last close', prices['Close'].iloc[-1]);
+          assert len(prices) >= 15"
+
+  all-checks:
+    name: all checks passed
+    if: always()
+    needs: [python-tests, node-tests, quickstart, pip-audit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every required job succeeded
+        if: >-
+          needs.python-tests.result != 'success' || needs.node-tests.result != 'success' ||
+          needs.quickstart.result != 'success' || needs.pip-audit.result != 'success'
+        run: exit 1
+      - run: echo "Every required job passed."
