@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Security updates only. constraints.txt pins the exact versions that
+    # passed the tests and is regenerated with tools/update_constraints.py,
+    # and TensorFlow 2.20 fixes the numpy range, so version updates are
+    # done by hand rather than one package at a time.
+    open-pull-requests-limit: 0
     groups:
       python:
         patterns: ["*"]
