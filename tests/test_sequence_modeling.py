@@ -867,7 +867,15 @@ class WebDemoTests(TestCase):
 
     def test_exported_files_match_the_bundled_model(self):
         self.assertEqual(MODEL_JSON.read_text(encoding="utf-8"), dump(export_model(load_model())))
-        self.assertEqual(SAMPLE_CSV.read_text(encoding="utf-8"), export_sample())
+        # The sample prices come from NumPy math, whose last digit differs on some systems
+        # (seen on macOS), so the dates must match exactly and the prices to 12 digits.
+        def parse(text):
+            header, *rows = text.splitlines()
+            return header, [row.split(",")[0] for row in rows], [float(row.split(",")[1]) for row in rows]
+
+        stored, exported = parse(SAMPLE_CSV.read_text(encoding="utf-8")), parse(export_sample())
+        self.assertEqual(stored[:2], exported[:2])
+        np.testing.assert_allclose(exported[2], stored[2], rtol=1e-12)
 
     def test_reference_matches_the_bundled_model(self):
         model, frame = load_model(), sample_prices()
