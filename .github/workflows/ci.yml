@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 6 * * 1'  # Every Monday: catches new package problems and Yahoo changes.
+    - cron: '17 6 * * 1'  # Every Monday: new known vulnerabilities, runner changes and Yahoo changes.
   workflow_dispatch:
 
 permissions:
@@ -74,6 +74,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      # The README commands, except that --server.headless true stops Streamlit from
+      # opening a browser on the runner. The email prompt is off in .streamlit/config.toml.
       - name: Quick start (macOS / Linux)
         if: runner.os != 'Windows'
         shell: bash
@@ -125,6 +127,8 @@ jobs:
   live-yahoo:
     name: live Yahoo download (weekly, non-blocking)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # A failure shows as a red job but does not fail the run or `all checks passed`.
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -140,7 +144,6 @@ jobs:
             constraints.txt
       - run: python -m pip install -r requirements.txt -c constraints.txt
       - name: Download one month of MSFT prices
-        continue-on-error: true
         run: >-
           python -c "from datetime import date;
           from sequence_modeling import download_history;
@@ -151,10 +154,12 @@ jobs:
   all-checks:
     name: all checks passed
     if: always()
-    needs: [python-tests, node-tests, quickstart, pip-audit, live-yahoo]
+    needs: [python-tests, node-tests, quickstart, pip-audit]
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if a job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - name: Fail unless every required job succeeded
+        if: >-
+          needs.python-tests.result != 'success' || needs.node-tests.result != 'success' ||
+          needs.quickstart.result != 'success' || needs.pip-audit.result != 'success'
         run: exit 1
       - run: echo "Every required job passed."

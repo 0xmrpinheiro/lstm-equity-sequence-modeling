@@ -46,6 +46,9 @@ cd lstm-equity-sequence-modeling
 
 **macOS / Linux**
 
+On Debian or Ubuntu with the system Python, first run
+`sudo apt install python3.12-venv`.
+
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt -c constraints.txt
