@@ -5,7 +5,9 @@ All notable changes to this project are listed here. The format follows
 
 ## Unreleased
 
-Compared with the project as it was in March 2026 (commit `28d8c3a`).
+## 0.1.0 - 2026-12-05
+
+The first release. Compared with the project as it was in March 2026 (commit `28d8c3a`).
 
 ### Changed
 
